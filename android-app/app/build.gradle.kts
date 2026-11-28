@@ -101,6 +101,7 @@ chaquopy {
             install("tqdm")
             install("python-dotenv")
             install("pypdf")
+            install("olefile>=0.47")
         }
     }
     // 32-битные процессоры есть в Chaquopy только с Python 3.11 — для них (и для универсального файла) берём его.

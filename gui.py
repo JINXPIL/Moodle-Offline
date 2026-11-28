@@ -46,6 +46,7 @@ import folders
 import iotapi
 import lk
 import oldver
+import office_preview
 import mcp_server
 import qr
 import reader
@@ -3329,10 +3330,29 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "Неверный номер страницы"})
         try:
-            png, number, total = search.render_pdf_page(target, number)
-        except search.Unreadable as e:
+            render = android.render_pdf_page if android.is_apk() else search.render_pdf_page
+            png, number, total = render(target, number)
+        except (search.Unreadable, ValueError) as e:
             return self._send(422, {"error": str(e)})
         return self._send(200, png, "image/png", {"X-PDF-Page": str(number), "X-PDF-Pages": str(total)})
+
+    def _serve_office_page(self, q):
+        out = Path(APP.settings.get("out_dir") or mo.DEFAULT_OUT)
+        target = out / q.get("path", "")
+        if target.suffix.lower() not in office_preview.FORMATS or not inside(out, target) or not target.is_file():
+            return self._send(404, {"error": "Документ не найден"})
+        try:
+            number = int(q.get("page", "1"))
+        except ValueError:
+            return self._send(400, {"error": "Неверный номер страницы"})
+        try:
+            page, number, total = office_preview.render(target, number)
+        except (ValueError, OSError) as e:
+            return self._send(422, {"error": str(e)})
+        return self._send(200, page, "text/html; charset=utf-8", {
+            "X-Preview-Page": str(number), "X-Preview-Pages": str(total),
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+        })
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -3365,6 +3385,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         if u.path == "/api/pdf/page":
             return self._serve_pdf_page(q)
+        if u.path == "/api/office/page":
+            return self._serve_office_page(q)
         if u.path == "/api/state":
             if not APP.window_seen and android.is_apk():
                 APP.window_seen = True

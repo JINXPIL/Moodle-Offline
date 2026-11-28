@@ -1,4 +1,5 @@
 """Предпросмотр скачанных файлов и ручная проверка Moodle через локальный сервер."""
+import base64
 import json
 import os
 import tempfile
@@ -9,6 +10,8 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
+from unittest.mock import patch
+from zipfile import ZipFile
 
 import _root
 from pypdf import PdfWriter
@@ -28,6 +31,9 @@ class PreviewTests(unittest.TestCase):
         for _ in range(2):
             writer.add_blank_page(width=120, height=160)
         writer.write(out / cls.pdf)
+        with ZipFile(out / "Конспект.docx", "w") as office:
+            office.writestr("word/document.xml", '<w:document xmlns:w="urn:word"><w:body><w:p><w:r>'
+                            '<w:t>&lt;script&gt;текст схемы&lt;/script&gt;</w:t></w:r></w:p></w:body></w:document>')
         (out / "index.html").write_text("<p>Лекция</p>", encoding="utf-8")
         (out / "slide.css").write_text("p { color: black; }", encoding="utf-8")
         (out / "slide.woff").write_bytes(b"wOFF")
@@ -56,6 +62,27 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(headers["X-PDF-Page"], "2")
         self.assertEqual(headers["X-PDF-Pages"], "2")
         self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_android_pdf_preview_uses_system_renderer(self):
+        import android
+
+        png = b"\x89PNG\r\n\x1a\n"
+        reply = "2:2:" + base64.b64encode(png).decode("ascii")
+        query = urlencode({"path": self.pdf, "page": 2})
+        with patch.object(android, "is_apk", return_value=True), patch.object(android, "_call", return_value=reply) as bridge:
+            code, headers, body = self.request("/api/pdf/page?" + query)
+        bridge.assert_called_once_with("renderPdfPage", str(Path(self.app.settings["out_dir"]) / self.pdf), 2, default="")
+        self.assertEqual((code, headers["X-PDF-Page"], body), (200, "2", png))
+
+    def test_office_preview_displays_text_in_sandbox(self):
+        url = "/api/office/page?" + urlencode({"path": "Конспект.docx"})
+        code, headers, body = self.request(url)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["X-Preview-Pages"], "1")
+        self.assertTrue(headers["Content-Security-Policy"].startswith("sandbox; default-src 'none'"))
+        self.assertNotIn(b"<script>", body)
+        self.assertIn("&lt;script&gt;текст схемы&lt;/script&gt;".encode(), body)
+        self.assertEqual(self.request(url, headers={"X-Token": "invalid"})[0], 403)
 
     def test_styles_and_fonts_work_in_the_sandbox(self):
         base = "/f/" + quote(self.app.token) + "/"

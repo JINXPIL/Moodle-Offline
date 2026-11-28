@@ -190,8 +190,22 @@ def _selftest() -> None:
         assert android.can_open_folder(root), "нет приложения, которое откроет папку (нужны «Файлы»: intent VIEW vnd.android.document/directory)"
         return f"папку {root} откроет приложение «Файлы»"
 
+    def pdf_preview():
+        import android
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Документ.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(120, 160)
+            writer.add_blank_page(160, 120)
+            writer.write(path)
+            png, page, total = android.render_pdf_page(path, 2)
+            assert png.startswith(b"\x89PNG\r\n\x1a\n") and (page, total) == (2, 2), (page, total)
+        return "страница PDF отрисована движком Android"
+
     for name, fn in (("imports", imports), ("platform", platform), ("ui", ui), ("libs", libs), ("sqlite", sqlite),
                      ("search", search_index), ("transfer", transfer_loop), ("https", https), ("bridge", bridge),
-                     ("folder", folder)):
+                     ("folder", folder), ("pdf_preview", pdf_preview)):
         check(name, fn)
     print(f"SELFTEST DONE ok={sum(results)} fail={len(results) - sum(results)}", flush=True)

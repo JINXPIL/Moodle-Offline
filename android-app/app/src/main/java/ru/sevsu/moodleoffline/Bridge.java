@@ -11,19 +11,26 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
 import androidx.core.content.FileProvider;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 
 /**
@@ -67,6 +74,41 @@ public final class Bridge {
             return true;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** Номер страницы, число страниц и PNG. Рендерим по одной странице в потоке локального сервера. */
+    public static synchronized String renderPdfPage(String path, int requested) {
+        ParcelFileDescriptor descriptor = null;
+        try {
+            descriptor = ParcelFileDescriptor.open(new File(path), ParcelFileDescriptor.MODE_READ_ONLY);
+            try (PdfRenderer renderer = new PdfRenderer(descriptor)) {
+                descriptor = null;  // PdfRenderer закроет дескриптор сам.
+                int total = renderer.getPageCount();
+                if (total == 0) return "empty";
+                int number = Math.max(1, Math.min(requested, total));
+                try (PdfRenderer.Page page = renderer.openPage(number - 1)) {
+                    double scale = Math.min(2.5, 2000.0 / Math.max(page.getWidth(), page.getHeight()));
+                    int width = Math.max(1, (int) Math.round(page.getWidth() * scale));
+                    int height = Math.max(1, (int) Math.round(page.getHeight() * scale));
+                    Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    try {
+                        image.eraseColor(Color.WHITE);
+                        page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        ByteArrayOutputStream png = new ByteArrayOutputStream();
+                        if (!image.compress(Bitmap.CompressFormat.PNG, 100, png)) return "";
+                        return number + ":" + total + ":" + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP);
+                    } finally {
+                        image.recycle();
+                    }
+                }
+            }
+        } catch (SecurityException e) {
+            return "password";
+        } catch (IOException | RuntimeException e) {
+            return "";
+        } finally {
+            if (descriptor != null) try { descriptor.close(); } catch (IOException ignored) { }
         }
     }
 

@@ -329,7 +329,8 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 .modal-box header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .modal-box header b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-box iframe{flex:1;border:0;background:#fff}
-.pdf-preview{flex:1;min-height:0;display:flex;flex-direction:column}
+.pdf-preview,.office-preview{flex:1;min-height:0;display:flex;flex-direction:column}
+#mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
 .pdf-tools .pdf-controls{display:flex;align-items:center;gap:8px}
 #mPdfZoomReset{min-width:64px;font-variant-numeric:tabular-nums}
@@ -1720,6 +1721,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
     <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
   </div>
+  <div id="mOffice" class="office-preview hidden">
+    <div class="pdf-tools"><span>Упрощённый просмотр</span><div id="mOfficeNavigation" class="pdf-controls hidden" role="group" aria-label="Страницы документа"><button class="btn" id="mOfficePrev" aria-label="Назад">‹</button><span id="mOfficeCount" aria-live="polite"></span><button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button></div></div>
+    <p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe>
+  </div>
 </div></div>
 <div class="modal hidden" id="rdModal"><div class="modal-box rd-box">
   <header><button class="btn" id="rdBack" title="Назад" aria-label="Назад">←</button><button class="btn" id="rdFwd" title="Вперёд" aria-label="Вперёд">→</button><b id="rdTitle"></b>
@@ -2065,6 +2070,7 @@ const IS_APK = () => !!(S && S.android_info && S.android_info.kind === "apk");  
 async function androidOpen(b){
   const p = b.path || "", AI = (S && S.android_info) || {}, base = AI.out || "";
   const full = base ? base + (p ? "/" + p : "") : (p || "папка с материалами");
+  if (p && !b.reveal && !b.external && (/\.pdf$/i.test(p) || officeFormat(p))) { preview(p); return {ok: true}; }
   if (p && !b.reveal && /\.[A-Za-z0-9]{1,6}$/.test(p)) { window.open(fileUrl(p), "_blank"); return {ok: true}; }
   if (IS_APK()) {          // папку открывает приложение «Файлы»: сервер → мост → Android (как проводник на компьютере)
     try {
@@ -2859,7 +2865,14 @@ $$(".tab").forEach(t => t.onclick = () => { tab = t.dataset.tab; $$(".tab").forE
 /* ── менеджер загрузок ── */
 const EXT = {pdf:["#d93a3a","PDF"],doc:["#2b6cd6","DOC"],docx:["#2b6cd6","DOC"],xls:["#1a9e5c","XLS"],xlsx:["#1a9e5c","XLS"],ppt:["#e8710a","PPT"],pptx:["#e8710a","PPT"],
   html:["#7c4dff","HTML"],htm:["#7c4dff","HTML"],png:["#0f9d8a","IMG"],jpg:["#0f9d8a","IMG"],jpeg:["#0f9d8a","IMG"],zip:["#5f6b7a","ZIP"],url:["#5f6b7a","URL"],txt:["#5f6b7a","TXT"]};
-const PREVIEW = new Set(["pdf","html","htm","png","jpg","jpeg","gif","svg","txt","webp"]);
+const OFFICE_FORMATS = {ppt:"Слайд", pptx:"Слайд", odp:"Слайд", docx:"Страница", odt:"Страница", xlsx:"Лист", ods:"Лист", csv:"Таблица", tsv:"Таблица"};
+const fileExtension = p => String(p || "").match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() || "";
+const officeFormat = p => {
+  const ext = fileExtension(p);
+  return Object.prototype.hasOwnProperty.call(OFFICE_FORMATS, ext) ? ext : "";
+};
+const PREVIEW = new Set(["pdf","html","htm","png","jpg","jpeg","gif","svg","txt","webp",...Object.keys(OFFICE_FORMATS)]);
+const canPreview = p => PREVIEW.has(fileExtension(p));
 const extOf = p => (p.split(".").pop() || "").toLowerCase();
 function dlRow(d, grouped = false){
   if (d.status === "fail") return `<div class="dl"><div class="ext" style="background:var(--bad)">!</div><div style="min-width:0"><div class="t">${esc(d.title)}<span class="badge b-fail">не скачано</span></div>
@@ -2947,6 +2960,7 @@ let mPath = "";
 let pdfPage = 1, pdfTotal = 0, pdfRequest = null, pdfImageUrl = "";
 const PDF_ZOOM_MIN = 50, PDF_ZOOM_MAX = 200, PDF_ZOOM_STEP = 25;
 let pdfZoom = 100;
+let officePage = 1, officeTotal = 0, officeRequest = null;
 // Страницы и SVG из курсов остаются в песочнице. PDF отображаем отдельно, без браузерного плагина.
 const SANDBOXED = /\.(html?|xhtml|shtml|svgz?|xml|xsl|mht(ml)?)$/i;
 function setPdfZoom(percent){
@@ -3005,10 +3019,42 @@ async function loadPdfPage(number){
 }
 $("#mPdfPrev").onclick = () => loadPdfPage(pdfPage - 1);
 $("#mPdfNext").onclick = () => loadPdfPage(pdfPage + 1);
+function clearOfficePage(){
+  officeRequest?.abort(); officeRequest = null;
+  const frame = $("#mOfficeFrame");
+  frame.classList.add("hidden"); frame.removeAttribute("srcdoc");
+}
+async function loadOfficePage(number){
+  clearOfficePage();
+  const request = officeRequest = new AbortController();
+  const path = mPath, frame = $("#mOfficeFrame"), status = $("#mOfficeStatus");
+  const prev = $("#mOfficePrev"), next = $("#mOfficeNext");
+  status.textContent = "Открываю документ…"; status.classList.remove("hidden");
+  prev.disabled = next.disabled = true;
+  try {
+    const query = new URLSearchParams({path, page: number});
+    const response = await fetch("/api/office/page?" + query, {headers: {"X-Token": T}, signal: request.signal});
+    if (!response.ok) throw new Error((await response.json()).error);
+    const html = await response.text();
+    if (request.signal.aborted) return;
+    officePage = Number(response.headers.get("X-Preview-Page"));
+    officeTotal = Number(response.headers.get("X-Preview-Pages"));
+    frame.srcdoc = html; frame.classList.remove("hidden"); status.classList.add("hidden");
+    $("#mOfficeCount").textContent = `${OFFICE_FORMATS[officeFormat(path)]} ${officePage} из ${officeTotal}`;
+    $("#mOfficeNavigation").classList.toggle("hidden", officeTotal <= 1);
+  } catch (e) {
+    if (!request.signal.aborted) status.textContent = (e.message && e.message !== "Failed to fetch") ? e.message : "Не удалось открыть документ";
+  } finally {
+    if (!request.signal.aborted) { prev.disabled = officePage <= 1; next.disabled = officePage >= officeTotal; }
+  }
+}
+$("#mOfficePrev").onclick = () => loadOfficePage(officePage - 1);
+$("#mOfficeNext").onclick = () => loadOfficePage(officePage + 1);
 function preview(p, hash = ""){
-  clearPdfPage(); mPath = p; $("#mTitle").textContent = p.split("/").pop();
-  const f = $("#mFrame"), pdf = /\.pdf$/i.test(p);
-  f.classList.toggle("hidden", pdf); $("#mPdf").classList.toggle("hidden", !pdf);
+  clearPdfPage(); clearOfficePage(); mPath = p; $("#mTitle").textContent = p.split("/").pop();
+  const f = $("#mFrame"), pdf = /\.pdf$/i.test(p), office = Boolean(officeFormat(p));
+  f.classList.toggle("hidden", pdf || office); $("#mPdf").classList.toggle("hidden", !pdf);
+  $("#mOffice").classList.toggle("hidden", !office);
   $("#modal").classList.remove("hidden");
   if (pdf) {
     f.src = "about:blank";
@@ -3016,10 +3062,15 @@ function preview(p, hash = ""){
     pdfPage = 1; pdfTotal = 0; $("#mPdfTools").classList.add("hidden");
     return loadPdfPage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
   }
+  if (office) {
+    f.src = "about:blank"; officePage = 1; officeTotal = 0;
+    $("#mOfficeNavigation").classList.add("hidden");
+    return loadOfficePage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
+  }
   if (SANDBOXED.test(p)) f.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"); else f.removeAttribute("sandbox");
   f.src = fileUrl(p) + hash;
 }
-$("#mClose").onclick = () => { clearPdfPage(); $("#modal").classList.add("hidden"); $("#mFrame").src = "about:blank"; };
+$("#mClose").onclick = () => { clearPdfPage(); clearOfficePage(); $("#modal").classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
@@ -3029,7 +3080,7 @@ window.moBack = () => {
   if (CV) { closeCourse(); return true; }
   return false;
 };
-$("#mOpen").onclick = () => api("/api/open", {path: mPath});
+$("#mOpen").onclick = () => api("/api/open", {path: mPath, external: true});
 $("#mReveal").onclick = () => api("/api/open", {path: mPath, reveal: true});
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("#mClose").click(); });
 
@@ -3394,7 +3445,7 @@ $("#noteAttList").onclick = async e => {
   const op = e.target.closest("[data-fopen]");
   if (op) {
     const f = NT.files[+op.dataset.fopen]; if (!f) return;
-    if (PREVIEWABLE.test(f.name)) { $("#modal").style.zIndex = "52"; return preview(f.path); }       // поверх окна заметки (как файл из ответа нейросети)
+    if (canPreview(f.name)) { $("#modal").style.zIndex = "52"; return preview(f.path); }       // поверх окна заметки (как файл из ответа нейросети)
     const r = await api("/api/open", {path: f.path});
     if (!r.ok) { toast(r.risky ? "Программа сама не запускает такие файлы (.exe, .bat…) — откройте его из папки" : (r.error || "Файл не найден"), "bad"); if (r.risky) api("/api/open", {path: f.path, reveal: true}); }
     return;
@@ -3945,7 +3996,6 @@ function renderNewsBadge(n){
   if (lastNews !== null && n !== lastNews && view === "news") loadNews();
   lastNews = n;
 }
-const PREVIEWABLE = /\.(html?|pdf|txt|png|jpe?g|gif|svg|webp)$/i;
 function nwWhen(ts){ return new Date(ts * 1000).toLocaleString("ru-RU", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}); }
 const NW_STATUS = new Set(["moodle_down", "moodle_up"]), NW_MERGE = new Set(["file_new", "item_new"]), NWG = new Set();   // NWG — какие свёрнутые группы раскрыты
 const nwTime = ts => new Date(ts * 1000).toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"});
@@ -4030,8 +4080,8 @@ $("#nwList").onclick = async ev => {
   if (a === "readgrp") { await api("/api/news/read", {ids: b.dataset.ids.split(",")}); loadNews(); return; }
   const card = b.closest(".nw"), e = NW.events.find(x => x.id === card.dataset.id); if (!e) return;
   if (a === "site") openUrl(e.url);
-  else if (a === "open") { PREVIEWABLE.test(e.path) ? preview(e.path) : api("/api/open", {path: e.path}).then(r => r.ok || toast(r.error || "Файл не найден", "bad")); }
-  else if (a === "old") { PREVIEWABLE.test(e.old_path) ? preview(e.old_path) : api("/api/open", {path: e.old_path}).then(r => r.ok || toast(r.error || "Файл не найден", "bad")); }
+  else if (a === "open") { canPreview(e.path) ? preview(e.path) : api("/api/open", {path: e.path}).then(r => r.ok || toast(r.error || "Файл не найден", "bad")); }
+  else if (a === "old") { canPreview(e.old_path) ? preview(e.old_path) : api("/api/open", {path: e.old_path}).then(r => r.ok || toast(r.error || "Файл не найден", "bad")); }
   if (a !== "read" && e.read) return;
   await api("/api/news/read", {ids: [e.id]}); loadNews();
 };
@@ -4195,9 +4245,8 @@ function renderSearchResults(r){
   $("#sqList").innerHTML = r.results.map(sResCard).join("");
 }
 function sOpen(path, loc){
-  const m = /^стр\. (\d+)/.exec(loc || "");
-  if (/\.pdf$/i.test(path)) return preview(path, m ? "#page=" + m[1] : "");
-  if (PREVIEWABLE.test(path)) return preview(path);
+  const m = /^(?:стр\.|слайд) (\d+)/.exec(loc || "");
+  if (canPreview(path)) return preview(path, m ? "#page=" + m[1] : "");
   api("/api/open", {path}).then(x => { if (!x.ok) toast(x.error || "Файл не найден", "bad"); else if (loc) toast(`Открываю в программе. Нужное место: ${loc}`); });
 }
 async function startIndex(full){

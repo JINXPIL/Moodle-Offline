@@ -16,6 +16,15 @@ class Bridge:
     @staticmethod
     def openFile(p): _log("openFile", p); return True
     @staticmethod
+    def renderPdfPage(p, number):
+        from pypdf import PdfReader
+
+        _log("renderPdfPage", p, number)
+        total = len(PdfReader(p).pages)
+        page = max(1, min(number, total))
+        pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKX0AAAAASUVORK5CYII="
+        return f"{page}:{total}:{pixel}"
+    @staticmethod
     def shareFile(p): _log("shareFile", p); return True
     @staticmethod
     def _folder_ok(p):
