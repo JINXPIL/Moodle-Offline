@@ -330,8 +330,10 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 .modal-box header b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-box iframe{flex:1;border:0;background:#fff}
 .pdf-preview{flex:1;min-height:0;display:flex;flex-direction:column}
-.pdf-tools{display:flex;justify-content:center;align-items:center;gap:10px;padding:8px;border-bottom:1px solid var(--line)}
-.pdf-content{flex:1;min-height:0;overflow:auto;text-align:center;background:var(--bg);padding:12px}
+.pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
+.pdf-tools .pdf-controls{display:flex;align-items:center;gap:8px}
+#mPdfZoomReset{min-width:64px;font-variant-numeric:tabular-nums}
+.pdf-content{position:relative;flex:1;min-height:0;overflow:auto;text-align:center;background:var(--bg);padding:12px}
 .pdf-content img{display:block;width:min(100%,900px);height:auto;margin:0 auto;background:#fff;box-shadow:var(--shadow)}
 /* ползунок прокрутки для сенсорных экранов (скрипт «fastScroll»): системная полоска на телефоне только показывает место, а этот можно взять и потянуть */
 .fsb{position:fixed;top:0;right:0;bottom:0;width:30px;z-index:70;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .25s,visibility 0s .25s}
@@ -1712,7 +1714,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 </div></div>
 <div class="modal hidden" id="modal"><div class="modal-box"><header><b id="mTitle"></b><button class="btn" id="mOpen">Открыть в программе</button><button class="btn" id="mReveal">Показать в папке</button><button class="icon-btn" id="mClose"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><iframe id="mFrame"></iframe>
   <div id="mPdf" class="pdf-preview hidden">
-    <div id="mPdfTools" class="pdf-tools hidden"><button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button><span id="mPdfCount" aria-live="polite"></span><button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button></div>
+    <div id="mPdfTools" class="pdf-tools hidden">
+      <div class="pdf-controls" role="group" aria-label="Страницы PDF"><button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button><span id="mPdfCount" aria-live="polite"></span><button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button></div>
+      <div class="pdf-controls" role="group" aria-label="Масштаб PDF"><button class="btn" id="mPdfZoomOut" aria-label="Уменьшить масштаб">−</button><button class="btn" id="mPdfZoomReset" title="Вернуть исходный масштаб">100%</button><button class="btn" id="mPdfZoomIn" aria-label="Увеличить масштаб">+</button></div>
+    </div>
     <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
   </div>
 </div></div>
@@ -2940,8 +2945,28 @@ document.addEventListener("click", e => {
 });
 let mPath = "";
 let pdfPage = 1, pdfTotal = 0, pdfRequest = null, pdfImageUrl = "";
+const PDF_ZOOM_MIN = 50, PDF_ZOOM_MAX = 200, PDF_ZOOM_STEP = 25;
+let pdfZoom = 100;
 // Страницы и SVG из курсов остаются в песочнице. PDF отображаем отдельно, без браузерного плагина.
 const SANDBOXED = /\.(html?|xhtml|shtml|svgz?|xml|xsl|mht(ml)?)$/i;
+function setPdfZoom(percent){
+  pdfZoom = Math.min(PDF_ZOOM_MAX, Math.max(PDF_ZOOM_MIN, percent));
+  const view = $("#mPdfContent"), image = $("#mPdfImage");
+  const centerX = view.clientWidth / 2, centerY = view.clientHeight / 2;
+  const anchorX = image.offsetWidth ? (view.scrollLeft + centerX - image.offsetLeft) / image.offsetWidth : null;
+  const anchorY = image.offsetHeight ? (view.scrollTop + centerY - image.offsetTop) / image.offsetHeight : null;
+  image.style.width = `min(${pdfZoom}%, ${9 * pdfZoom}px)`;
+  if (anchorX !== null) view.scrollLeft = image.offsetLeft + image.offsetWidth * anchorX - centerX;
+  if (anchorY !== null) view.scrollTop = image.offsetTop + image.offsetHeight * anchorY - centerY;
+  const reset = $("#mPdfZoomReset");
+  reset.textContent = pdfZoom + "%";
+  reset.setAttribute("aria-label", `Масштаб ${pdfZoom}%. Вернуть 100%`);
+  $("#mPdfZoomOut").disabled = pdfZoom === PDF_ZOOM_MIN;
+  $("#mPdfZoomIn").disabled = pdfZoom === PDF_ZOOM_MAX;
+}
+$("#mPdfZoomOut").onclick = () => setPdfZoom(pdfZoom - PDF_ZOOM_STEP);
+$("#mPdfZoomIn").onclick = () => setPdfZoom(pdfZoom + PDF_ZOOM_STEP);
+$("#mPdfZoomReset").onclick = () => setPdfZoom(100);
 function clearPdfPage(){
   pdfRequest?.abort(); pdfRequest = null;
   if (pdfImageUrl) URL.revokeObjectURL(pdfImageUrl);
@@ -2987,6 +3012,7 @@ function preview(p, hash = ""){
   $("#modal").classList.remove("hidden");
   if (pdf) {
     f.src = "about:blank";
+    setPdfZoom(100);
     pdfPage = 1; pdfTotal = 0; $("#mPdfTools").classList.add("hidden");
     return loadPdfPage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
   }
@@ -5314,7 +5340,7 @@ function closeSelf(){
 }
 /* Связь с программой. Раньше любой сбой запроса писал «Программа закрыта», даже когда программа работала, но ответила ошибкой
    или само окно не смогло показать ответ. Теперь три разных случая, и в каждом понятно, что делать. */
-let pollTimer = 0, pollFails = 0, uiFails = 0, lostShown = false;
+let pollTimer = 0, pollFails = 0, uiFails = 0, lostShown = false, pollRequest = null;
 async function restartApp(){
   const busy = S && S.job && S.job.state !== "idle";
   if (!confirm("Программа закроется и сразу откроется снова. Вход и настройки сохранятся." + (busy ? " Идущая сейчас загрузка остановится и продолжится после запуска (нажмите «Скачать» ещё раз)." : "") + " Продолжить?")) return;
@@ -5352,24 +5378,42 @@ function lostShow(why, msg){
     text = (msg ? msg + ". " : "") + "Обычно помогает перезапуск программы. Подробности записаны в файл errors.log в папке с данными программы.";
     btns = (can ? `<button class="btn primary" id="lostRestart">Перезапустить программу</button>` : "") + `<button class="btn" id="lostRetry">Проверить связь</button>`;
   }
-  bar.innerHTML = `<div class="bn-t"><b>${esc(title)}</b><span class="bn-d">${esc(text)}</span></div><span class="spacer"></span><div class="bn-btns">${btns}</div>`;
+  bar.innerHTML = `<div class="bn-t"><b>${esc(title)}</b><span class="bn-d">${esc(text)}</span><div id="lostRetryStatus" role="status"></div></div><span class="spacer"></span><div class="bn-btns">${btns}</div>`;
   bar.classList.remove("hidden"); bar.classList.add("open");
   const on = (id, fn) => { const el = $("#" + id, bar); if (el) el.onclick = fn; };
-  on("lostRetry", () => { toast("Проверяю связь…"); pollNow(); });
+  on("lostRetry", retryLocalConnection);
   on("lostReload", () => location.reload());
   on("lostRestart", restartApp);
   on("lostClose", () => { try { window.close(); } catch (e) {} setTimeout(() => toast("Браузер не дал закрыть окно из страницы — закройте его крестиком."), 500); });
 }
-function pollNow(){ clearTimeout(pollTimer); poll(); }
-async function poll(){
+async function retryLocalConnection(){
+  const button = $("#lostRetry");
+  button.disabled = true; button.textContent = "Проверяю…";
+  $("#lostRetryStatus").textContent = "Проверяю связь с программой…";
+  const outcome = await pollNow();
+  if (!outcome || $("#lostBar").classList.contains("hidden")) return;
+  if (button.isConnected) { button.disabled = false; button.textContent = "Проверить связь"; }
+  $("#lostRetryStatus").textContent = {
+    net: "Программа всё ещё не отвечает. Запустите Moodle Offline снова.",
+    error: "Программа ответила, но вернула ошибку.",
+    ui: "Ответ получен, но окно не может его показать."
+  }[outcome];
+}
+function pollNow(){ pollRequest?.abort(); return poll(5000); }
+async function poll(timeoutMs = 10000){
   clearTimeout(pollTimer);
   const netRevision = netCheckRevision;
+  const request = pollRequest = new AbortController();
+  const timeout = setTimeout(() => request.abort(), timeoutMs);
   let delay = 1200, st = null, why = "", msg = "";
-  try { st = await api("/api/state?since=" + seq + (dseqSeen >= 0 ? "&dsince=" + dseqSeen : "")); }
+  try { st = await api("/api/state?since=" + seq + (dseqSeen >= 0 ? "&dsince=" + dseqSeen : ""), undefined, request.signal); }
   catch (e) { why = "net"; }
-  if (st && st.internal) { why = "error"; msg = st.error || ""; }
+  finally { clearTimeout(timeout); }
+  if (pollRequest !== request) return;
+  pollRequest = null;
+  if (!why && (st?.internal || !st?.job || !st?.login)) { why = "error"; msg = st?.error || "Не удалось прочитать состояние программы"; }
   if (why === "net" && closingSeen) return closeSelf();          // сервер ушёл после «закрываюсь» (новая версия, перезапуск) — это не сбой
-  if (why) { pollFails++; lostShow(why, msg); pollTimer = setTimeout(poll, 3000); return; }
+  if (why) { pollFails++; lostShow(why, msg); pollTimer = setTimeout(poll, 3000); return why; }
   pollFails = 0;
   // Запоздавший ответ фонового опроса не должен затирать свежий результат по кнопке.
   if (netRevision !== netCheckRevision && S) st.net = S.net;
@@ -5401,9 +5445,10 @@ async function poll(){
   } catch (e) {
     console.error("poll: не удалось показать ответ программы", e);
     uiFails++; lostShow("ui", (e && e.message || "").slice(0, 120));
-    delay = 3000;
+    delay = 3000; why = "ui";
   }
   pollTimer = setTimeout(poll, delay);
+  return why;
 }
 $("#restartBtn").onclick = restartApp;
 // Окно закрывается: говорим программе, чтобы она не гадала по тишине (свёрнутое окно молчит, но живо). Не вернулось за несколько секунд — программа выходит.
