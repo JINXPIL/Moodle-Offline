@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import base64
 import os
 import shlex
 import shutil
@@ -74,6 +75,19 @@ def open_file(path) -> bool:
     if is_apk():
         return bool(_call("openFile", str(path)))
     return _run(["termux-open", str(path)])
+
+
+def render_pdf_page(path: Path, number: int) -> tuple[bytes, int, int]:
+    """PNG страницы из системного Android PdfRenderer, без внешней читалки."""
+    reply = str(_call("renderPdfPage", str(path), max(1, min(number, 2**31 - 1)), default="") or "")
+    if reply == "password":
+        raise ValueError("PDF защищён паролем или недоступен для чтения")
+    if reply == "empty":
+        raise ValueError("В PDF нет страниц")
+    if not reply:
+        raise ValueError("Не удалось отобразить PDF")
+    page, total, png = reply.split(":", 2)
+    return base64.b64decode(png, validate=True), int(page), int(total)
 
 
 def open_folder(path) -> bool:
