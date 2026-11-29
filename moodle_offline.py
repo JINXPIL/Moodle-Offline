@@ -3652,7 +3652,8 @@ def deliver_news(events: list, settings: dict, vault: "Vault", rep: Reporter, *,
     res = {"count": 0, "toast": False, "telegram": None, "webhook": None}
     if not cfg["enabled"] or not events:
         return res
-    push = [e for e in events if cfg["push"].get(e["kind"]) and e.get("course_id") not in cfg["mute"]]
+    push = [e for e in news.for_group(events, settings.get("schedule_group"))
+            if cfg["push"].get(e["kind"]) and e.get("course_id") not in cfg["mute"]]
     res["count"] = len(push)
     if not push:
         return res

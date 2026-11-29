@@ -16,6 +16,7 @@ import os
 import re
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -160,6 +161,33 @@ def make_event(kind: str, course_id, course: str, title: str, *, detail="", url=
     return ev
 
 
+# Распознаём только коды рядом с явным указанием группы в заголовке.
+_GROUP_CODE = (r"[а-яёa-z][а-яёa-z0-9]*(?:\s*/\s*[а-яёa-z]+)?\s*[-–—]\s*\d+[а-яёa-z]{0,3}"
+               r"(?:(?:\s*-\s*|[–—])(?:\d+[а-яёa-z]{0,3}|[а-яёa-z]{1,3})(?!\w))*")
+_GROUP_LIST = re.compile(rf"\b(?:для\s+групп(?:ы)?|групп[аы])\s*[:№]?\s*"
+                         rf"({_GROUP_CODE}(?:(?:\s*[,;]\s*|\s+(?:и|или)\s+){_GROUP_CODE})*)(?!\w)", re.I)
+_GROUP_CODES = re.compile(_GROUP_CODE, re.I)
+
+
+@lru_cache(maxsize=2048)
+def _event_groups(title: str) -> frozenset:
+    from schedule import group_slug
+
+    return frozenset(group_slug(code).replace("-", "")
+                     for match in _GROUP_LIST.finditer(title) for code in _GROUP_CODES.findall(match[1]))
+
+
+def for_group(events: list[dict], group: str | None) -> list[dict]:
+    """Оставляет общие события и события, явно адресованные своей группе."""
+    if not group:
+        return events
+    from schedule import group_slug
+
+    key = group_slug(group).replace("-", "")
+    if not key:
+        return events
+    return [e for e in events if not (targets := _event_groups(e.get("title") or "")) or key in targets]
+
 
 def _read_retry(path, tries: int = 6) -> str:
     """Прочитать файл; в Windows его может на мгновение держать антивирус/OneDrive (PermissionError) — это не порча, повторяем."""
@@ -241,18 +269,18 @@ class NewsLog:
                 self._save()
             return added
 
-    def unread(self) -> int:
+    def unread(self, *, group="") -> int:
         with self.lock:
             self._refresh()
-            return sum(1 for e in self.events if not e.get("read"))
+            return sum(1 for e in for_group(self.events, group) if not e.get("read"))
 
-    def mark_read(self, ids=None) -> int:
+    def mark_read(self, ids=None, *, group="") -> int:
         """ids=None — всё. Возвращает, сколько стало прочитанным."""
         with self.lock:
             self._refresh()
             want = None if ids is None else set(ids)
             n = 0
-            for e in self.events:
+            for e in for_group(self.events, group):
                 if not e.get("read") and (want is None or e["id"] in want):
                     e["read"] = True
                     n += 1
@@ -270,18 +298,19 @@ class NewsLog:
                 self._save()
             return n
 
-    def listing(self, *, limit=300, kind="", course=0, unread_only=False) -> dict:
+    def listing(self, *, limit=300, kind="", course=0, unread_only=False, group="") -> dict:
         with self.lock:
             self._refresh()
+            events = for_group(self.events, group)
             courses = {}
-            for e in self.events:
+            for e in events:
                 c = courses.setdefault(e.get("course_id"), {"id": e.get("course_id"), "name": e.get("course", ""), "count": 0})
                 c["count"] += 1
-            rows = [e for e in self.events
+            rows = [e for e in events
                     if (not kind or e.get("kind") == kind) and (not course or e.get("course_id") == course)
                     and (not unread_only or not e.get("read"))]
-            return {"events": rows[:limit], "total": len(self.events), "shown": min(len(rows), limit),
-                    "unread": sum(1 for e in self.events if not e.get("read")),
+            return {"events": rows[:limit], "total": len(events), "shown": min(len(rows), limit),
+                    "unread": sum(1 for e in events if not e.get("read")),
                     "courses": sorted(courses.values(), key=lambda c: c["name"].lower())}
 
 
