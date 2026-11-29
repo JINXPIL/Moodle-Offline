@@ -57,6 +57,16 @@ svg{flex:none}
 .user{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
 #uname{max-width:min(16em,18vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* длинное ФИО не растягивает шапку шире окна */
 .avatar{width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--accent) 18%,var(--raised));color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px}
+.account-trigger{display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:inherit;cursor:pointer;text-align:left}
+#accountsDialog{width:min(540px,calc(100vw - 24px));max-height:85dvh;border:1px solid var(--line);border-radius:16px;background:var(--surface-solid);color:var(--text);padding:16px}
+#accountsDialog::backdrop{background:#0008}
+.account-head,.account-row,.account-actions{display:flex;align-items:center;gap:8px}
+.account-head{justify-content:space-between;margin-bottom:12px}
+.account-head h2{margin:0;font-size:18px}
+.account-row{padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.account-name{flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
+.account-name small{display:block;color:var(--muted)}
+.account-actions{flex-wrap:wrap;margin-top:12px}
 .pop{position:absolute;top:50px;right:60px;z-index:30;background:var(--surface-solid);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;width:260px}
 .pop h4{margin:0 0 10px;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
 .seg{display:flex;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
@@ -1057,12 +1067,14 @@ body[data-v-electives-full="0"] #electivesView .el-row.full:not(.on){display:non
 .cal-i,.cal-help,#calView .side .sh{display:none}
 button.cchip{font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
 button.cchip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#calList .ch2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:14px 0 6px;padding:6px 2px;font:600 13px var(--font-display);color:var(--muted);scroll-margin-top:calc(var(--top-h,0px) + 4px)}
+#calView .content{padding-bottom:40px}
+#calList .cal-date-block{margin-top:16px}
+#calList .ch2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:8px 2px;border-bottom:1px solid var(--line);font:600 13px var(--font-display);color:var(--muted)}
 #calList .ch2 b{font-size:14.5px;color:var(--text)}
 #calList .ch2.today b{color:var(--accent)}
 #calList .ch2.late b{color:#d93025}
 #calList .ch2 em{margin-left:auto;font-style:normal;font-weight:400;font-size:12px}
-body[data-v-calendar-sticky="1"] #calList .ch2{position:sticky;top:var(--top-h,0px);z-index:3;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+body[data-v-calendar-sticky="1"] #calList .ch2{position:sticky;top:0;z-index:3;background:var(--bg)}
 #calList .crow{display:grid;grid-template-columns:minmax(46px,auto) minmax(0,1fr) auto;gap:0 12px;align-items:start}
 #calList .crow .ctm{min-width:46px;display:flex;flex-direction:column;gap:1px;padding-top:0}
 #calList .crow .ctm b{font-size:14px;color:var(--text);font-weight:700}
@@ -1113,7 +1125,8 @@ body[data-v-calendar-past="0"] #calList .crow.past{display:none}
   .cal-f2 .seg button{flex:1;padding:8px 2px}
   .cal-f2 select.txt{width:100%;max-width:none}
   .cal-done{min-height:40px}
-  #calList .ch2{margin:12px -12px 6px;padding:8px 14px}
+  #calList .ch2{margin-inline:-12px;padding-inline:14px;scroll-margin-top:var(--top-h,0px)}
+  body[data-v-calendar-sticky="1"] #calList .ch2{top:var(--top-h,0px)}
   #calList .crow{padding-left:10px;padding-right:10px;gap:0 10px}
   #calList .crow .ct{font-size:14.5px}
 }
@@ -1174,7 +1187,11 @@ body[data-v-search-recent="0"] #sqList .sq-recent{display:none}
 .nw-f select.txt{width:auto;max-width:240px}
 .nw-f .seg button{padding:6px 14px;white-space:nowrap}
 #newsView .content{padding-bottom:40px}
-@media (min-width:701px){#newsView .layout{grid-template-rows:minmax(0,1fr)}}
+@media (min-width:701px){
+  #newsView .layout,#calView .layout{grid-template-rows:minmax(0,1fr)}
+  #newsView .content,#calView .content{padding-top:0}
+  #newsView .nw-head,#calChips{margin-top:18px}
+}
 body[data-v-news-days="on"] #nwList .nw-date-block{margin-top:16px}
 #nwList .nw-day{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:8px 2px;border-bottom:1px solid var(--line);font:600 13px var(--font-display);color:var(--muted)}
 #nwList .nw-day b{font-size:14.5px;color:var(--text)}
@@ -1323,7 +1340,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     <div class="pill hidden" id="ip"></div>
     <button class="icon-btn dlbtn hidden" id="dlBtn" title="Загрузки" aria-label="Загрузки"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg><span class="dlpct" id="dlPct"></span><span class="dlmark" id="dlMark"></span></button>
     <div class="spacer"></div>
-    <div class="user hidden" id="user"><div class="avatar" id="avatar"></div><span id="uname"></span>
+    <div class="user hidden" id="user"><button class="account-trigger" id="accountsBtn" aria-label="Аккаунты Moodle" title="Аккаунты Moodle"><span class="avatar" id="avatar"></span><span id="uname"></span></button>
       <button class="icon-btn" id="logoutBtn" title="Выйти и забыть вход"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h12"/></svg></button></div>
     <button class="icon-btn" id="themeBtn" title="Оформление"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18" fill="currentColor"/></svg></button>
     <button class="icon-btn hidden" id="setBtn" title="Настройки" aria-label="Настройки"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h0a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h0a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v0a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg></button>
@@ -1357,6 +1374,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         </div>
         <div class="err hidden" id="lErr"></div>
         <button class="btn primary big" id="loginBtn">Войти</button>
+        <button class="btn ghost big" id="accountsLogin" style="margin-top:8px">Аккаунты Moodle</button>
         <button class="btn ghost big" id="offlineBtn" style="margin-top:8px">Без входа — офлайн</button>
         <button class="btn ghost big" id="trOpenLogin" style="margin-top:8px">Принять данные с другого устройства</button>
         <p class="hint" id="offlineHint">Moodle не работает? Откроются уже скачанные курсы и файлы, расписание и элективы. Расписание группы можно обновлять и без Moodle.</p>
@@ -1650,6 +1668,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
   </section>
 </div>
+<dialog id="accountsDialog" aria-labelledby="accountsTitle">
+  <div class="account-head"><h2 id="accountsTitle">Аккаунты Moodle</h2><button class="btn" id="accountsClose">Закрыть</button></div>
+  <div id="accountsList"></div>
+  <div class="account-actions"><button class="btn primary" id="accountAdd">Добавить аккаунт</button></div>
+  <p class="err hidden" id="accountsError" role="alert"></p>
+</dialog>
 <div class="modal hidden" id="setModal"><div class="modal-box rules-box setbox">
   <header><b>Настройки</b><button class="btn" id="setClose">Закрыть</button></header>
   <div class="rules-body setbody" id="setBody">
@@ -2033,7 +2057,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 
 <script>
 "use strict";
-const T = new URLSearchParams(location.search).get("t") || sessionStorage.getItem("mo_t") || "";
+const T = window.moProfileToken || new URLSearchParams(location.search).get("t") || sessionStorage.getItem("mo_t") || "";
 if (T) sessionStorage.setItem("mo_t", T);
 history.replaceState(null, "", "/");
 /* ── настройки окна (вид разделов, тема, цвет, выбор в расписании) хранятся в программе (uistate.py, ui_state.json).
@@ -2064,6 +2088,14 @@ function uiRequeue(b){ for (const k in b.set) if (!(k in UI_PEND.set) && !UI_PEN
   }
   if (!st || typeof st !== "object") return;
   try {
+    const account = window.moAccountId;
+    if (account && (localStorage.getItem("account_ui_owner") || "default") !== account) {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (uiSyncable(k)) localStorage.removeItem(k);
+      }
+    }
+    if (account) localStorage.setItem("account_ui_owner", account);
     if (st.init) {           // программа — главная: ставим её значения, лишнее (сброшенное) убираем
       const data = st.data || {};
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (uiSyncable(k) && !(k in data)) localStorage.removeItem(k); }
@@ -2205,12 +2237,52 @@ async function doLogin(){
     $("#lErr").innerHTML = esc(r.error || "Не удалось войти") + (r.hint ? `<div class="hint" style="color:var(--muted);margin-top:6px">${esc(r.hint)}</div>` : "");
     $("#lErr").classList.remove("hidden");
   }
-  else { $("#lPass").value = ""; }
+  else { $("#lPass").value = ""; $("#lCookie").value = ""; }
 }
 $("#offlineBtn").onclick = () => api("/api/offline", {reason: "без входа"});
 $("#loginBtn").onclick = doLogin;
 $("#lPass").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
-$("#logoutBtn").onclick = async () => { if (!confirm("Выйти и забыть сохранённый вход на этом компьютере?")) return; await api("/api/logout", {}); courses = []; renderGrid(); };
+$("#logoutBtn").onclick = async () => {
+  if (!confirm("Выйти из текущего аккаунта и забыть сохранённый вход?")) return;
+  const r = await api("/api/logout", {}).catch(() => ({ok: false}));
+  if (!r.ok) return toast(r.error || "Не удалось выйти", "bad");
+  location.reload();
+};
+const accountsDialog = $("#accountsDialog");
+function accountError(message){
+  $("#accountsError").textContent = message;
+  $("#accountsError").classList.toggle("hidden", !message);
+}
+async function loadAccounts(){
+  const r = await api("/api/accounts").catch(() => ({}));
+  if (!r.accounts) return accountError("Не удалось открыть список аккаунтов.");
+  $("#accountsList").innerHTML = r.accounts.map(a => `<div class="account-row" data-account="${esc(a.id)}">
+    <div class="account-name"><b>${esc(a.name || a.username || "Аккаунт без входа")}</b><small>${esc(a.username && a.name ? a.username + " · " : "")}${esc(a.url)}</small></div>
+    ${a.id === r.active ? '<span class="state">Текущий</span>' : '<button class="btn" data-action="switch">Переключиться</button>'}
+    <button class="btn danger" data-action="remove">Удалить</button></div>`).join("");
+}
+async function accountAction(action, id){
+  accountError("");
+  const buttons = $$("#accountsDialog button");
+  buttons.forEach(b => b.disabled = true);
+  const r = await api("/api/accounts", {action, id}).catch(() => ({ok: false}));
+  if (r.token) return location.replace("/?t=" + encodeURIComponent(r.token));
+  if (r.ok) await loadAccounts();
+  else accountError(r.error || "Не удалось изменить аккаунт.");
+  buttons.forEach(b => b.disabled = false);
+}
+$("#accountsBtn").onclick = $("#accountsLogin").onclick = () => {
+  accountError(""); accountsDialog.showModal(); loadAccounts();
+};
+$("#accountsClose").onclick = () => accountsDialog.close();
+$("#accountAdd").onclick = () => accountAction("add");
+$("#accountsList").onclick = e => {
+  const b = e.target.closest("[data-action]");
+  if (!b) return;
+  const row = b.closest("[data-account]");
+  if (b.dataset.action === "remove" && !confirm(`Удалить аккаунт «${row.querySelector("b").textContent}» из программы? Скачанные файлы останутся на устройстве.`)) return;
+  accountAction(b.dataset.action, row.dataset.account);
+};
 
 /* ── курсы ── */
 const visible = c => (filter === "all" || (filter === "current" && !c.past && !c.hidden) || (filter === "past" && c.past && !c.hidden) || (filter === "hidden" && c.hidden))
@@ -2354,7 +2426,7 @@ function loadSettings(st){
 }
 $$(".mopt").forEach(m => m.onclick = () => { $$(".mopt").forEach(x => x.classList.toggle("on", x === m)); $("#tplBox").classList.toggle("hidden", +m.dataset.m !== 3); api("/api/settings", {mode: +m.dataset.m}); });
 $$("[data-s]").forEach(i => i.onchange = () => api("/api/settings", {[i.dataset.s]: i.checked}));
-$("#outDir").onchange = e => api("/api/settings", {out_dir: e.target.value.trim()}).then(loadCourses);
+$("#outDir").onchange = e => api("/api/settings", {out_dir: e.target.value.trim()}).then(r => r.ok ? loadCourses() : toast(r.error, "bad"));
 $("#pickDir").onclick = async () => {
   if (ANDROID) return dirOpen();                      // на телефоне системного окна выбора папки нет — своё (folders.py)
   const r = await api("/api/pick_folder", {}); if (r.ok) { $("#outDir").value = r.path; loadCourses(); } else if (r.error) toast(r.error, "bad");
@@ -3156,6 +3228,7 @@ document.addEventListener("fullscreenchange", updatePreviewFullscreen);
 $("#mClose").onclick = () => { leavePreviewFullscreen(); clearPdfPage(); clearOfficePage(); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
+  if (accountsDialog.open) { accountsDialog.close(); return true; }
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
   if (open === previewModal && previewIsFull()) { leavePreviewFullscreen(); return true; }
   if (open) { const b = open.querySelector('[id$="Close"]') || open.querySelector('[id$="Cancel"]'); if (b) { b.click(); return true; } open.classList.add("hidden"); return true; }
@@ -4465,8 +4538,8 @@ function renderCal(){
   if (v.gone) info += ` · <a id="calGoneT" style="cursor:pointer;color:var(--accent)">${calGone ? "скрыть" : "показать"} убранные с сайта (${v.gone}, вероятно, сданы)</a>`;
   $("#calSync").innerHTML = info;
   let h = "";
-  if (v.overdue.length) h += `<div class="ch2 late" id="calOver"><b>Просрочено</b><em class="cdn">${v.overdue.length}</em></div>` + v.overdue.map(i => calRow(i, v.now)).join("");
-  for (const d of v.days) h += calDayHead(d) + d.items.map(i => calRow(i, v.now)).join("");
+  if (v.overdue.length) h += `<div class="cal-date-block"><div class="ch2 late" id="calOver"><b>Просрочено</b><em class="cdn">${v.overdue.length}</em></div>${v.overdue.map(i => calRow(i, v.now)).join("")}</div>`;
+  for (const d of v.days) h += `<div class="cal-date-block">${calDayHead(d)}${d.items.map(i => calRow(i, v.now)).join("")}</div>`;
   if (v.empty) h = `<div class="hint" style="padding:30px 0;text-align:center">Ближайших сроков и пар нет — либо календарь ещё не загружен, либо всё сдано.</div>`;
   $("#calList").innerHTML = h;
   $("#calIcs").disabled = !v.ics && !s.last;
@@ -4496,7 +4569,11 @@ $("#calUpdate").onclick = async () => {
   toast(r.armed ? "Moodle недоступен — обновлю сроки, как только сайт оживёт" : "Обновляю сроки…", "ok");
 };
 $("#calIcs").onclick = () => { const a = document.createElement("a"); a.href = "/api/calendar/ics?t=" + encodeURIComponent(T); a.download = "moodle_calendar.ics"; document.body.appendChild(a); a.click(); a.remove(); };
-$("#calPage").onclick = () => api("/api/open", {path: "Календарь/index.html"}).then(x => x.ok || toast("Страница ещё не создана — обновите сроки", "bad"));
+$("#calPage").onclick = async () => {
+  const r = await api("/api/calendar/page", {});
+  if (!r.ok) return toast(r.error, "bad");
+  return api("/api/open", {path: r.path});
+};
 setInterval(() => { if (view === "calendar" && !document.hidden) loadCal(); }, 60000);   // «через 5 ч» живёт, пока вкладка открыта
 
 async function openCalSettings(){

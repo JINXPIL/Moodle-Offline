@@ -186,7 +186,9 @@ def for_group(events: list[dict], group: str | None) -> list[dict]:
     key = group_slug(group).replace("-", "")
     if not key:
         return events
-    return [e for e in events if not (targets := _event_groups(e.get("title") or "")) or key in targets]
+    return [e for e in events
+            if not (targets := _event_groups(e.get("title") or "") or _event_groups(e.get("name") or ""))
+            or key in targets]
 
 
 def _read_retry(path, tries: int = 6) -> str:

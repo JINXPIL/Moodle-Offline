@@ -693,6 +693,7 @@ class JobOptions:
     file_template: str = ""        # режим 3: шаблон имени файла, например {section_no}_{item}
     news: dict | None = None       # настройки «Что нового» (см. news.DEFAULTS)
     calendar: dict | None = None   # настройки календаря (см. deadlines.DEFAULTS)
+    schedule_group: str = ""
     calendar_on: bool = False      # после курсов обновить календарь сроков (вызывающий включает сам)
     grades_on: bool = False        # после курсов прочитать оценки по всем курсам (один запрос; вызывающий включает сам)
 
@@ -1095,7 +1096,7 @@ GEO_WARNING = ("Сервисы проверки видят ваш IP {ip} как
 class MoodleClient:
     def __init__(self, base_url, *, timeout=TIMEOUT, retries=RETRIES, page_delay=PAGE_DELAY,
                  file_delay=FILE_DELAY, wait_minutes=WAIT_SERVER_MINUTES, control=None, reporter=None,
-                 debug_dir=None, use_system_proxy=False):
+                 debug_dir=None, use_system_proxy=False, login_debug_dir=None):
         self.base = normalize_base(base_url)
         self.host = urlparse(self.base).netloc.lower()                 # с портом, если он есть
         self.hostname = (urlparse(self.base).hostname or self.host).lower()  # без порта — для cookies
@@ -1109,6 +1110,7 @@ class MoodleClient:
         self.control = control or Control()
         self.rep = reporter or Reporter()
         self.debug_dir = debug_dir
+        self.login_debug_dir = login_debug_dir
         self._dbg_n = 0
         self.use_system_proxy = use_system_proxy
         self.s = requests.Session()
@@ -1408,14 +1410,15 @@ class MoodleClient:
     def _save_login_debug(self, diag: list, *pages):
         """Диагностика неудачного входа — без пароля; токены в HTML заменены на REDACTED."""
         try:
-            fmkdir(DATA_DIR)
-            write_text_atomic(DATA_DIR / "login_debug.txt", "\n".join(diag) + "\n")
+            root = self.login_debug_dir or DATA_DIR
+            fmkdir(root)
+            write_text_atomic(root / "login_debug.txt", "\n".join(diag) + "\n")
             for n, html_text in enumerate(pages, 1):
                 red = re.sub(r'(name="(?:logintoken|sesskey)"[^>]*value=")[^"]*', r"\1REDACTED", html_text or "")
                 red = re.sub(r'(value=")[^"]*("[^>]*name="(?:logintoken|sesskey)")', r"\1REDACTED\2", red)
                 red = re.sub(r'("sesskey":")[^"]+', r"\1REDACTED", red)
                 red = re.sub(r"(sesskey=)[A-Za-z0-9]+", r"\1REDACTED", red)
-                write_text_atomic(DATA_DIR / f"login_page_{n}.html", red)
+                write_text_atomic(root / f"login_page_{n}.html", red)
         except OSError:
             pass
 
@@ -3723,14 +3726,16 @@ def calendar_sync(client: "MoodleClient", out: Path, settings: dict, rep: Report
     if changes["suspicious"]:
         rep.log("  ! Moodle вернул пустой календарь при множестве известных сроков — не стал считать их убранными.", "warn")
     events = deadlines.change_events(changes, now, cfg, announce_new=not first)
-    events += deadlines.soon_events(store, cfg, now)
+    group = settings.get("schedule_group") or ""
+    events += deadlines.soon_events(store, cfg, now, group=group)
     files = {}
     try:
-        files = deadlines.write_outputs(out, store, cfg, now)
+        files = deadlines.write_outputs(out, store, cfg, now, group=group)
     except OSError as e:
         rep.log(f"Календарь: файлы не записаны ({e}) — сроки сохранены, пересоберу в следующий раз.", "error")
-    v = deadlines.view(store, [], cfg, now)
-    shown = lambda e: e.get("kind") in cfg["kinds"]          # в итоге считаем только то, что вы смотрите
+    v = deadlines.view(store, [], cfg, now, group=group)
+    shown_ids = {e["id"] for e in news.for_group(list(store.events.values()), group)}
+    shown = lambda e: e["id"] in shown_ids and e.get("kind") in cfg["kinds"]          # в итоге считаем только то, что вы смотрите
     n_new = sum(1 for e in changes["new"] if shown(e))
     n_moved = sum(1 for _, e in changes["moved"] if shown(e))
     n_gone = sum(1 for e in changes["gone"] if shown(e))
@@ -3755,7 +3760,7 @@ def calendar_watch(out: Path, settings: dict, vault: "Vault", rep: Reporter, *, 
     store = deadlines.Store(Path(out) / deadlines.DEADLINES_FILE)
     if not store.events:
         return 0
-    evs = deadlines.soon_events(store, cfg, now or time.time())
+    evs = deadlines.soon_events(store, cfg, now or time.time(), group=settings.get("schedule_group") or "")
     if not evs:
         return 0
     try:
@@ -3772,7 +3777,8 @@ def cli_deadlines(args, settings: dict, rep: Reporter) -> int:
     cfg = deadlines.normalize(settings.get("calendar"))
     store = deadlines.Store(out / deadlines.DEADLINES_FILE)
     lessons = deadlines.load_lessons(out) if cfg["lessons"] else []
-    v = deadlines.view(store, lessons, cfg, time.time(), days=max(1, int(args.deadlines)), with_done=False)
+    v = deadlines.view(store, lessons, cfg, time.time(), days=max(1, int(args.deadlines)), with_done=False,
+                       group=settings.get("schedule_group") or "")
     print(deadlines.format_view(v))
     ics = out / deadlines.CALENDAR_DIR / deadlines.ICS_FILE
     if ics.exists():
@@ -3914,6 +3920,7 @@ def auto_job_options(settings: dict, out: Path) -> "JobOptions":
                       dir_template=settings.get("layout_dir") or "", file_template=settings.get("layout_file") or "",
                       news=settings.get("news"), calendar=settings.get("calendar"),
                       calendar_on=deadlines.normalize(settings.get("calendar"))["auto"],
+                      schedule_group=settings.get("schedule_group") or "",
                       grades_on=bool(settings.get("save_grades", True)))
 
 
@@ -4445,7 +4452,7 @@ def run_job(client: MoodleClient, courses: list[Course], opts: JobOptions, rep: 
         if proc and opts.calendar_on and not opts.dry_run:
             control.checkpoint()
             try:
-                cal = calendar_sync(client, out, {"calendar": opts.calendar}, rep)
+                cal = calendar_sync(client, out, {"calendar": opts.calendar, "schedule_group": opts.schedule_group}, rep)
                 if ncfg["enabled"]:
                     proc.events += [e for e in cal["events"] if ncfg["track"].get(e["kind"])]
             except (NetworkDown, Stopped, SessionExpired, KeyboardInterrupt):
@@ -5107,6 +5114,7 @@ def cli_main(argv=None) -> int:
                       news={**news.normalize(settings.get("news")), "enabled": False} if args.no_news else settings.get("news"),
                       calendar=settings.get("calendar"),
                       calendar_on=(not args.no_calendar and deadlines.normalize(settings.get("calendar"))["auto"]),
+                      schedule_group=settings.get("schedule_group") or "",
                       grades_on=(not args.no_grades and bool(settings.get("save_grades", True))))
     rep.log(f"\nКурсов: {len(selected)} · режим {mode} · папка: {out}"
             + (f" · тихие часы {fmt_window(window)}" if window else ""))

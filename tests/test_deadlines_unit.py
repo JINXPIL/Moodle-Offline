@@ -181,6 +181,23 @@ check("soon: remind пуст — тишина", dl.soon_events(dl.Store(tmp / "s
 sm = dl.Store(tmp / "soon4.json"); sm.merge(dl.parse_events([raw(1, "M", int(NOW + 3600))]), NOW, lo, hi)
 check("soon: mark=False не запоминает", len(dl.soon_events(sm, cfg, NOW, mark=False)) == 1 and len(dl.soon_events(sm, cfg, NOW, mark=False)) == 1 and len(dl.soon_events(sm, cfg, NOW)) == 1 and not dl.soon_events(sm, cfg, NOW))
 
+scoped = dl.Store(tmp / "groups.json")
+scoped.merge(dl.parse_events([
+    raw(1, "Задание для группы ИБ/б-25-2-о", int(NOW + 60)),
+    raw(2, "Задание для группы ИБ/б-26-2-о", int(NOW - 60)),
+    raw(3, "Задание для группы МедК/с-26-1-о", int(NOW + 60)),
+    raw(4, "Общее задание", int(NOW + 120)),
+]), NOW, lo, hi)
+group = "ib-b-25-2-o"
+scoped_view = dl.view(scoped, [], cfg, NOW, group=group)
+check("groups: only own and common deadlines affect calendar counts",
+      scoped_view["counts"]["overdue"] == 0 and scoped_view["counts"]["total"] == 2, scoped_view["counts"])
+check("groups: reminders exclude another group's deadlines",
+      {e["title"] for e in dl.soon_events(scoped, cfg, NOW, group=group)} ==
+      {"Задание для группы ИБ/б-25-2-о", "Общее задание"})
+check("groups: exported calendar also excludes other groups",
+      dl.render_ics(scoped, [], cfg, NOW, group=group)[1]["deadlines"] == 2)
+
 # ── повестка ──
 lessons = [{"date": "2026-11-11", "start": "14:00", "end": "15:30", "subject": "Высшая математика", "type": "Лекция", "room": "А-101", "teacher": "Иванов И.И."},
            {"date": "2026-11-11", "start": "08:30", "end": "10:00", "subject": "Физика", "type": "ЛЗ"},
