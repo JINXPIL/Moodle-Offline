@@ -181,6 +181,8 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .now{padding:14px 18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:8px;min-width:0}
 .now .k{font-size:11.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
 .now .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now.waiting > :not(.ctrl){display:none}
+.now.waiting .ctrl{margin-top:0}
 .bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:8px;transition:width .3s}
 .bar.indet i{width:35%;animation:ind 1.3s ease-in-out infinite}
@@ -189,6 +191,13 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .ctrl{display:flex;gap:6px;margin-top:auto;flex-wrap:wrap}
 .ctrl .btn{height:32px;padding:0 10px;font-size:13px}
 .list{overflow:auto;min-height:0}
+.download-queue{padding:12px 18px;border-bottom:1px solid var(--line)}
+.download-queue h4{margin:0 0 6px;font-size:13px}
+.download-queue ol{margin:0;padding-left:24px}
+.download-queue li{padding:5px 0;overflow-wrap:anywhere}
+.download-queue li::marker,.download-queue small{color:var(--muted)}
+.download-queue small{display:block}
+#downloadQueue:not(.hidden) + #downloadFiles > .empty{display:none}
 .ovp{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;flex:1 1 100%;order:9;min-width:0}
 .ovp .bar{flex:1;min-width:60px;height:10px}
 .ovp .pct{font:600 13px var(--font-display);min-width:3.4em;text-align:right;font-variant-numeric:tabular-nums}
@@ -656,7 +665,7 @@ body.android .no-android{display:none!important}
   .dlbtn .dlpct{display:none;font:700 12px var(--font-display);font-variant-numeric:tabular-nums}
   .dlbtn.busy{width:auto;padding:0 10px 0 8px;gap:3px;border-radius:20px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
   .dlbtn.busy .dlpct{display:inline}
-  .dlbtn[data-st=paused],.dlbtn[data-st=stopping],.dlbtn[data-st=waiting_window]{background:color-mix(in srgb,var(--warn) 20%,transparent);color:color-mix(in srgb,var(--warn) 80%,var(--text))}
+  .dlbtn[data-st=armed],.dlbtn[data-st=paused],.dlbtn[data-st=stopping],.dlbtn[data-st=waiting_window]{background:color-mix(in srgb,var(--warn) 20%,transparent);color:color-mix(in srgb,var(--warn) 80%,var(--text))}
   .dlbtn[data-st=waiting_network]{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
   .dlbtn .dlmark{display:none;position:absolute;top:5px;right:5px;width:10px;height:10px;border-radius:50%;border:2px solid var(--surface-solid);background:var(--ok)}
   .dlbtn.mark .dlmark{display:block}.dlbtn.mark.bad .dlmark{background:var(--bad)}
@@ -1625,7 +1634,13 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
           <button class="btn danger" id="stopBtn" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Стоп</button>
         </div>
       </div>
-      <div class="list" id="dlist"><div class="empty">Здесь появятся скачанные файлы.</div></div>
+      <div class="list" id="dlist">
+        <section class="download-queue hidden" id="downloadQueue" aria-labelledby="queueTitle">
+          <h4 id="queueTitle">Очередь курсов</h4>
+          <ol id="queueCourses"></ol>
+        </section>
+        <div id="downloadFiles"><div class="empty">Здесь появятся скачанные файлы.</div></div>
+      </div>
       <div class="list hidden" id="elist"></div>
       <div class="log hidden" id="log"></div>
     </div>
@@ -2271,7 +2286,7 @@ function updateSelInfo(){
       : queueing ? "Добавить в очередь" : CV.d.downloaded ? "Обновить курс" : "Скачать курс";
   }
 }
-async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); }
+async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); if (S?.job) renderDownloadQueue(S.job); }
 /* ── данные программы: где лежат и перенос с прошлой версии ── */
 let dataNoticeShown = false;
 function renderData(d){
@@ -2553,12 +2568,16 @@ async function start(sync, ignoreGeo=false, ids=null){
   if (r.geo) { if (confirm(r.geo + "\n\nВсё равно начать?")) return start(sync, true, ids); return; }
   if (!r.ok) { if (r.need_login) api("/api/relogin", {}); return toast(r.error || "Не удалось начать", "bad"); }
   if (r.queued) {
-    if (!NARROW.matches) showDock();
+    if (!NARROW.matches) $('.dock .tab[data-tab="files"]').click();
     toast(r.added ? `В очередь добавлено курсов: ${r.added}.` : "Выбранные курсы уже запланированы.", "ok");
     return;
   }
-  if (r.armed) toast("Moodle сейчас недоступен — начну автоматически, как только он оживёт.");
-  else if (!NARROW.matches && !bgHinted) { bgHinted = true; toast("Загрузка идёт в фоне — окно можно закрыть, придёт уведомление."); }   // на телефоне то же говорит подсказка в showDock
+  if (r.armed) {
+    if (!NARROW.matches) $('.dock .tab[data-tab="files"]').click();
+    toast("Курсы добавлены в очередь. Загрузка начнётся, когда Moodle станет доступен. Список — в «Загрузках».");
+    return;
+  }
+  if (!NARROW.matches && !bgHinted) { bgHinted = true; toast("Загрузка идёт в фоне — окно можно закрыть, придёт уведомление."); }   // на телефоне то же говорит подсказка в showDock
   showDock();
 }
 $("#startBtn").onclick = () => start(false);
@@ -2928,10 +2947,10 @@ function dgMeta(g){
   return (g.state === "now" ? "идёт сейчас · " : "") + parts.join(" · ");
 }
 function renderDl(){
-  const list = $("#dlist"), top = list.scrollTop, gs = dlGroups();
-  if (!gs.length) { list.innerHTML = '<div class="empty">Здесь появятся скачанные файлы.</div>'; return; }
+  const list = $("#dlist"), files = $("#downloadFiles"), top = list.scrollTop, gs = dlGroups();
+  if (!gs.length) { files.innerHTML = '<div class="empty">Здесь появятся скачанные файлы.</div>'; return; }
   const open = g => DG[g.key] !== undefined ? DG[g.key] : g.state === "now";
-  list.innerHTML = `<div class="dgt"><span>Курсов: ${gs.length}</span><span style="flex:1"></span><button data-dgall="1">Развернуть все</button><button data-dgall="0">Свернуть все</button></div>` +
+  files.innerHTML = `<div class="dgt"><span>Курсов: ${gs.length}</span><span style="flex:1"></span><button data-dgall="1">Развернуть все</button><button data-dgall="0">Свернуть все</button></div>` +
     gs.map(g => { const o = open(g), dot = "s-" + (g.plan && g.plan.fail ? "fail" : g.state === "old" ? "done" : g.state);
       return `<div class="dg ${o ? "open" : ""}" data-k="${esc(g.key)}"><div class="dg-h"><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
         <span class="dg-dot ${dot}"></span><span class="dg-n" title="${esc(g.name)}">${esc(g.name)}</span><span class="dg-m">${esc(dgMeta(g))}</span></div>` +
@@ -2949,14 +2968,16 @@ function dlKey(j){ return j && j.result ? String(j.started || 0) + (j.result.ok 
 function renderDlBtn(j){
   if (!j) return;
   const b = $("#dlBtn"), strip = $("#topProg"), o = j.overall, busy = j.state !== "idle", key = dlKey(j);
+  const waiting = !busy && j.armed;
   const failed = !!(j.counts && j.counts.failed) || (j.result && !j.result.ok);
-  b.dataset.st = strip.dataset.st = j.state;
-  b.classList.toggle("busy", busy);
+  b.dataset.st = waiting ? "armed" : j.state;
+  strip.dataset.st = j.state;
+  b.classList.toggle("busy", busy || waiting);
   const pct = busy && o ? Math.min(99.9, o.pct) : 0;
-  $("#dlPct").textContent = busy ? (o ? Math.floor(pct) + "%" : "…") : "";
-  b.classList.toggle("mark", !busy && !!key && key !== dlAck && !dockOpen());
+  $("#dlPct").textContent = waiting ? "…" : busy ? (o ? Math.floor(pct) + "%" : "…") : "";
+  b.classList.toggle("mark", !busy && !waiting && !!key && key !== dlAck && !dockOpen());
   b.classList.toggle("bad", !!failed);
-  b.title = busy ? "Загрузки: " + $("#jobState").textContent + (o ? ", " + Math.round(pct) + "%" : "") : "Загрузки";
+  b.title = busy || waiting ? "Загрузки: " + $("#jobState").textContent + (busy && o ? ", " + Math.round(pct) + "%" : "") : "Загрузки";
   b.setAttribute("aria-label", b.title);
   strip.classList.toggle("on", busy);
   strip.classList.toggle("indet", busy && !o);
@@ -2964,7 +2985,7 @@ function renderDlBtn(j){
 }
 function renderOverall(j){
   const o = j.overall, ov = $("#ovp"), busy = j.state !== "idle", fin = !busy && j.result && j.result.ok;
-  if (!o || (!busy && !j.result)) return ov.classList.add("hidden");
+  if (!o || (!busy && (j.armed || !j.result))) return ov.classList.add("hidden");
   ov.classList.remove("hidden");
   const pct = fin ? 100 : Math.min(99.9, o.pct);
   $("#ovBar i").style.width = pct.toFixed(1) + "%"; $("#ovPct").textContent = (pct >= 99.95 ? 100 : pct.toFixed(pct < 10 ? 1 : 0)) + "%";
@@ -3149,6 +3170,16 @@ document.addEventListener("keydown", e => {
 
 const STATE_TXT = {idle:["Ожидание",""], running:["Идёт загрузка","run"], paused:["Пауза","pause"], stopping:["Останавливаю…","pause"],
                    waiting_network:["Жду сервер","down"], waiting_window:["Тихие часы — жду","wait"]};
+let queueRows = "";
+function renderDownloadQueue(j){
+  const armed = j.armed_course_ids || [];
+  const ids = [...armed, ...(j.queued_courses || [])];
+  $("#queueCount").textContent = ids.length ? `В очереди: ${ids.length}` : "";
+  $("#downloadQueue").classList.toggle("hidden", !ids.length);
+  const names = new Map(ids.length ? courses.map(course => [course.id, course.fullname]) : []);
+  const rows = ids.map((id, i) => `<li>${esc(names.get(id) || `Курс №${id}`)}${i < armed.length ? "<small>Ждёт Moodle</small>" : ""}</li>`).join("");
+  if (queueRows !== rows) $("#queueCourses").innerHTML = queueRows = rows;
+}
 function renderJob(j){
   let [txt, cls] = STATE_TXT[j.state] || [j.state, ""];
   if (j.state === "idle" && j.armed) [txt, cls] = ["Жду, когда сервер поднимется", "wait"];
@@ -3156,11 +3187,10 @@ function renderJob(j){
   $("#jobState").textContent = txt; $("#jobState").className = "state " + cls;
   const c = j.counts || {};
   $("#counts").textContent = (c.new || c.skipped || c.failed) ? `новых ${c.new} · ${hsize(c.bytes)} · уже было ${c.skipped}` + (c.failed ? ` · ошибок ${c.failed}` : "") : "";
-  const queued = j.queued_courses || [];
-  $("#queueCount").textContent = queued.length ? `В очереди: ${queued.length}` : "";
-  $("#queueCount").title = queued.map(id => courses.find(course => course.id === id)?.fullname || id).join("\n");
+  renderDownloadQueue(j);
   const busy = j.state !== "idle";
   $(".dock .now").classList.toggle("idle", !busy && !j.armed);
+  $(".dock .now").classList.toggle("waiting", !busy && !!j.armed);
   $("#pauseBtn").disabled = !busy || j.state === "stopping"; $("#skipBtn").disabled = !j.file; $("#stopBtn").disabled = !busy && !j.armed;
   $("#pauseBtn span").textContent = j.state === "paused" ? "Продолжить" : "Пауза";
   $("#nowCourse").textContent = j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—";
