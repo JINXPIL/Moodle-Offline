@@ -369,6 +369,8 @@ class App:
         self.wlock = watch.Lock(self.data_dir, "окно")    # кто ведёт автообновление: окно или консольное слежение
         self.wlock_at = -99.0
         self.auto_why = ""                      # почему автообновление пока не запущено (для подписи в окне)
+        self.auto_section = ""
+        self.quiet_auto = False
         self.keep_running = ANDROID             # не выходить, когда страницу закрыли (на телефоне браузер часто в фоне)
         self.window_seen = False                # приложение .apk: окно уже запрашивало состояние (для проверки в эмуляторе)
         self.probe_kick = False                 # настройки таймера сменили — проверить сайт сразу, не ждать старого интервала
@@ -487,8 +489,10 @@ class App:
                 now = time.monotonic()
                 if now >= next_probe or self.probe_kick:
                     self.probe_kick = False
-                    chk = watch.normalize(self.settings.get("watch"))["check"]
-                    waiting = bool(self.armed) or self.login_state == "offline"     # ждём Moodle, чтобы войти или начать загрузку
+                    cfg = watch.normalize(self.settings.get("watch"))
+                    chk = cfg["check"]
+                    waiting = (bool(self.armed) or self.login_state == "offline"
+                               or (self.net["status"] == "down" and cfg["auto"]["enabled"]))
                     active = chk["enabled"] and watch.in_window(chk["window"], datetime.now())
                     if active or waiting:
                         try:
@@ -584,6 +588,9 @@ class App:
                 self.wlock_at = -99.0
             self.auto_why = "выключено"
             return
+        if set(acfg["sections"]) <= {"courses", "calendar"} and self.geo.get("warning") and not self.settings.get("no_geo_check"):
+            self.auto_why = self.geo["warning"]
+            return
         if time.monotonic() - self.wlock_at > 30:        # замок обновляем раз в полминуты
             if not self.wlock.acquire():
                 self.wlock_at = -99.0
@@ -594,36 +601,147 @@ class App:
             return
         st = watch.load_state(self.data_dir)
         ns = self.net["status"]
-        due, why = watch.auto_due(acfg, st["auto"], datetime.now(), moodle_ok=None if ns == "unknown" else ns != "down",
+        moodle_only = set(acfg["sections"]) <= {"courses", "calendar"}
+        can_login = self.login_state == "ok" or bool(self.vault.load_secret())
+        due, why = watch.auto_due(acfg, st["auto"], datetime.now(), moodle_ok=(ns != "down" if moodle_only else None),
                                   busy=self.job_state != "idle" or bool(self.armed),
-                                  can_login=self.login_state == "ok" or bool(self.vault.load_secret()))
+                                  can_login=can_login or not moodle_only)
         self.auto_why = why
         if due:
             self.rep.log(f"Автообновление: запускаю ({why}).")
-            self.auto_run()
+            self.auto_run(scheduled=True)
 
-    def auto_run(self) -> dict:
-        """Сверить диск и докачать недостающее/новое по выбранным курсам. Тот же путь, что у кнопки «Быстрая синхронизация»."""
+    def auto_run(self, scheduled=False) -> dict:
         acfg = watch.normalize(self.settings.get("watch"))["auto"]
-        ids = self.auto_ids(acfg)
+        if not acfg["sections"]:
+            return {"ok": False, "error": "Выберите хотя бы один раздел для автообновления."}
+        with self.lock:
+            if (set(acfg["sections"]) <= {"courses", "calendar"} and self.geo.get("warning")
+                    and not self.settings.get("no_geo_check")):
+                return {"ok": False, "geo": self.geo["warning"]}
+            return self.start_job({"kind": "auto_sections", "config": acfg, "scheduled": scheduled})
+
+    def _auto_sections_job(self, params):
+        cfg = params["config"]
+        control = self.control
+        failed, skipped, updated = [], [], []
+        sections = cfg["sections"]
+        previous = watch.load_state(self.data_dir)["auto"]
+        pending = previous.get("pending_sections")
         now = time.time()
-        watch.record_attempt(self.data_dir, now)
-        if not ids:
-            text = "Автообновление: нет курсов для обновления — выберите курсы в настройках автообновления."
-            self.rep.log(text, "warn")
-            watch.record_result(self.data_dir, False, text, now)
-            return {"ok": False, "error": text}
-        r = self.start_job({"kind": "auto", "sync": True, "auto": True, "course_ids": ids})
-        if not r.get("ok"):
-            watch.record_result(self.data_dir, False, r.get("error", "не удалось начать"), now)
-        return r
+        cycle = previous.get("cycle_started") or now
+        same_cycle = (datetime.fromtimestamp(cycle).date() == datetime.fromtimestamp(now).date()
+                      if cfg["every"] == 1440 else now - cycle < cfg["every"] * 60)
+        retry_sections = [key for key in sections if key in (pending or [])]
+        if params["scheduled"] and same_cycle and retry_sections and (previous.get("last_failed") or previous.get("running")):
+            sections = retry_sections
+        else:
+            cycle = now
+        aborted = None
+        try:
+            watch.record_attempt(self.data_dir, now, sections=sections, cycle_started=cycle)
+            if params["scheduled"] and cfg["notify_start"] and not self.quiet_auto:
+                mo.notify(mo.APP_NAME, "Автообновление началось.")
+            for key in sections:
+                control.checkpoint()
+                self.auto_section = label = watch.SECTIONS[key]
+                self.rep.log(f"Автообновление · {label}")
+                try:
+                    result = self._auto_section(key, cfg)
+                except mo.Stopped:
+                    raise
+                except Exception as e:
+                    result = {"ok": False, "error": mo.describe_error(e)}
+                if control.stopped:
+                    raise mo.Stopped()
+                if result.get("skip"):
+                    skipped.append(label)
+                elif result.get("ok"):
+                    updated.append(label)
+                else:
+                    failed.append(key)
+                if reason := result.get("error"):
+                    self.rep.log(f"{label}: {reason}", "warn")
+        except mo.Stopped:
+            aborted = "stopped"
+        finally:
+            parts = []
+            if updated:
+                parts.append("обновлено: " + ", ".join(updated))
+            if skipped:
+                parts.append("пропущено: " + ", ".join(skipped))
+            if failed:
+                parts.append("не удалось обновить: " + ", ".join(watch.SECTIONS[key] for key in failed))
+            text = "Автообновление остановлено." if aborted else "Автообновление. " + (" · ".join(parts) or "Нет данных для обновления.")
+            self.last_result = {"ok": not failed and not aborted, "text": text, "kind": "auto_sections", "aborted": aborted}
+            watch.record_result(self.data_dir, not failed or bool(aborted), text, time.time(),
+                                pending_sections=failed if not aborted else [])
+            self.rep.log(text)
+            self.auto_section = ""
+            self._finish_course_job(not control.stopped)
+
+    def _auto_section(self, key, cfg):
+        if key in ("courses", "calendar", "schedule"):
+            if key == "schedule":
+                if not self.own_group():
+                    return {"skip": True, "error": "выберите свою группу в расписании"}
+                rng = self.settings.get("schedule_auto_range")
+                self._schedule_job({"range": rng if rng in sched.AUTO_RANGES else "2weeks", "managed": True})
+            else:
+                if self.geo.get("warning") and not self.settings.get("no_geo_check"):
+                    return {"ok": False, "error": self.geo["warning"]}
+                if self.net["status"] == "down":
+                    return {"ok": False, "error": "Moodle не отвечает"}
+                if not self.client:
+                    self.try_saved_login()
+                if not self.client or self.login_state != "ok":
+                    return {"skip": True, "error": "нужно войти в Moodle"}
+                client = self.client
+                was = client.no_wait
+                client.no_wait = True
+                try:
+                    if key == "calendar":
+                        self._calendar_job({"managed": True})
+                    else:
+                        client.control = self.control
+                        self.courses = client.get_courses()
+                        if self.settings.get("remember") or self.accounts:
+                            self.save_offline_cache()
+                        known_ids = {course.id for course in self.courses}
+                        ids = [cid for cid in self.auto_ids(cfg) if cid in known_ids]
+                        if not ids:
+                            return {"skip": True, "error": "нет курсов для обновления"}
+                        with self.lock:
+                            self.job_kind = "auto"
+                            self.active_course_ids = tuple(ids)
+                        self._job({"auto": True, "sync": True, "course_ids": ids, "managed": True,
+                                   "grades": "grades" in cfg["sections"]})
+                finally:
+                    client.no_wait = was
+                    client.control = self.idle_control
+                    with self.lock:
+                        self.job_kind = "auto_sections"
+            return {"ok": self.last_result["ok"] and not self.last_result.get("failures"),
+                    "error": self.last_result["text"] if not self.last_result["ok"] or self.last_result.get("failures") else ""}
+        if key == "search":
+            r = self.search_start()
+            if self.search_thread and self.search_thread.is_alive():
+                while self.search_thread.is_alive():
+                    if self.control.stopped:
+                        self.search_ev.set()
+                    self.search_thread.join(0.2)
+                return self.search_last
+            return self.search_last if r["ok"] else r
+        if not (self._el_creds() or self._sso_cookies()):
+            return {"skip": True, "error": "нужен сохранённый вход в личный кабинет"}
+        return self.electives_refresh(control=self.control, notify=False) if key == "electives" else self.lk_refresh(control=self.control)
 
     def watch_info(self) -> dict:
         cfg = watch.normalize(self.settings.get("watch"))
         st = watch.load_state(self.data_dir)
         s = watch.summary(cfg, st, datetime.now(), self.net["status"])
         return {"cfg": cfg, "summary": s, "why": self.auto_why, "net": dict(self.net), "other": self.watch_other(),
-                "scopes": watch.SCOPES, "intervals": list(watch.INTERVALS), "every": list(watch.EVERY), "days": list(watch.DAYS),
+                "scopes": watch.SCOPES, "sections": watch.SECTIONS, "intervals": list(watch.INTERVALS), "every": list(watch.EVERY), "days": list(watch.DAYS),
                 "autostart": self.autostart_info()}
 
     def watch_save(self, cfg) -> dict:
@@ -1755,10 +1873,10 @@ class App:
                 pass
 
     # ── элективы: основной путь — программный интерфейс сайта (iotapi); снимок страницы через браузер — запасной ──
-    def _iot(self, password=None, username=None, run=False):
+    def _iot(self, password=None, username=None, run=False, control=None):
         """Клиент iot.sevsu.ru. run=True — для действия, которое сейчас выполнится: свой `Control` (его останавливает
         «Отмена» в окне) и быстрый отказ вместо ожидания «оживания» сайта до 15 минут, иначе окно просто крутилось бы."""
-        ctl = mo.Control()
+        ctl = control or mo.Control()
         if run:
             self.el_ctl = ctl
         e = iotapi.Iot(Path(self.settings.get("out_dir") or self.default_out), self.data_dir, IotReporter(self.rep), ctl,
@@ -1831,12 +1949,12 @@ class App:
             ctl.stop()
         return {"ok": True, "was_busy": bool(busy)}
 
-    def electives_refresh(self, password=None, username=None):
+    def electives_refresh(self, password=None, username=None, *, control=None, notify=True):
         gen = self.el_gen
         with self.el_lock:
             if self.el_gen != gen:
                 return self._iot_fail(mo.Stopped())
-            e = self._iot(password, username, run=True)
+            e = self._iot(password, username, run=True, control=control) if control else self._iot(password, username, run=True)
             self.el_busy = True
             try:
                 st = e.refresh()
@@ -1846,7 +1964,7 @@ class App:
                 self.el_busy, self.el_ctl = False, None
             self._iot_done(e)
             self.electives_checked = time.monotonic()
-            if st.get("changes"):
+            if notify and st.get("changes"):
                 mo.notify(mo.APP_NAME, "Элективы: " + "; ".join(mo.short(c, 70) for c in st["changes"][:3]))
             return {"ok": True, "state": self.electives_state(), "changes": st.get("changes", [])}
 
@@ -1959,10 +2077,10 @@ class App:
                      + (f", новых оценок — {len(changes)}" if changes else ""))
         return {"ok": True, "changes": len(changes), "state": self.lk_state()}
 
-    def lk_refresh(self, password=None, username=None):
+    def lk_refresh(self, password=None, username=None, *, control=None):
         with self.lk_lock:
             try:
-                data, cookies, _diag = lk.fetch(self.rep, mo.Control(), creds=self._el_creds(password, username),
+                data, cookies, _diag = lk.fetch(self.rep, control or mo.Control(), creds=self._el_creds(password, username),
                                                 cookies=self._sso_cookies(),
                                                 use_system_proxy=bool(self.settings.get("use_system_proxy")),
                                                 page_delay=mo.parse_delay(self.settings.get("page_delay"), mo.PAGE_DELAY))
@@ -2052,8 +2170,8 @@ class App:
                 return {"ok": False, "error": "загрузка уже идёт"}
             if self.armed and params.get("kind") not in ("schedule", "transfer"):
                 return {"ok": False, "error": "загрузка уже ждёт Moodle"}
-            moodle_job = params.get("kind") not in ("schedule", "transfer")
-            if params.get("kind") not in ("schedule", "transfer", "calendar"):
+            moodle_job = params.get("kind") not in ("schedule", "transfer", "auto_sections")
+            if params.get("kind") not in ("schedule", "transfer", "calendar", "auto_sections"):
                 ids = params.get("course_ids") or self.settings.get("course_ids") or ()
                 try:
                     params = {**params, "course_ids": [int(cid) for cid in ids]}
@@ -2083,6 +2201,8 @@ class App:
         return {"ok": True}
 
     def _job(self, params):
+        if params.get("kind") == "auto_sections":
+            return self._auto_sections_job(params)
         if params.get("kind") == "schedule":
             return self._schedule_job(params)
         if params.get("kind") == "transfer":
@@ -2091,6 +2211,8 @@ class App:
             return self._calendar_job(params)
         t0 = time.monotonic()
         res = None
+        auto = bool(params.get("auto"))
+        managed = bool(params.get("managed"))
         try:
             if not self.client:
                 self.try_saved_login()
@@ -2110,10 +2232,9 @@ class App:
                                  original_names=bool(st.get("original_names")), index_in_mode2=bool(st.get("index_in_mode2")),
                                  keep_versions=bool(st.get("keep_versions", True)), rules=st.get("rules"), dir_template=st.get("layout_dir") or "",
                                  file_template=st.get("layout_file") or "", news=st.get("news"),
-                                 calendar=st.get("calendar"), calendar_on=deadlines.normalize(st.get("calendar"))["auto"],
+                                 calendar=st.get("calendar"), calendar_on=not managed and deadlines.normalize(st.get("calendar"))["auto"],
                                  schedule_group=self.own_group(),
-                                 grades_on=bool(st.get("save_grades", True)))
-            auto = bool(params.get("auto"))
+                                 grades_on=bool(st.get("save_grades", True)) and (not managed or params.get("grades", False)))
             self.rep.log(f"{'Автообновление' if auto else 'Быстрая синхронизация' if opts.sync else 'Загрузка'}: курсов {len(selected)}, "
                          f"режим {opts.mode}, папка {opts.out_dir}")
             if auto:     # сначала сверяем диск: недостающее помечается к докачке, готовое пропускается
@@ -2123,7 +2244,7 @@ class App:
             head = {"network": "Прервано: нет связи", "session": "Прервано: сессия истекла",
                     "stopped": "Остановлено"}.get(res.aborted, "Готово")
             text = f"{'Автообновление. ' if auto else ''}{head} за {took}. {mo.summary_text(res, opts)}"
-            if auto:
+            if auto and not managed:
                 watch.record_result(self.data_dir, res.aborted is None, text, time.time())
             self.last_result = {"ok": res.aborted is None, "text": text, "aborted": res.aborted,
                                 "failures": len(res.failures), "new": len(res.new_files), "news": len(res.events)}
@@ -2133,34 +2254,38 @@ class App:
             except Exception as e:   # уведомления не должны ломать итог загрузки
                 sent = {}
                 self.rep.log(f"Уведомления о новом не отправлены: {mo.describe_error(e)}", "warn")
-            if res.aborted != "stopped" and not (sent.get("toast") and res.aborted is None):   # окно «Что нового» уже показано
+            if not managed and res.aborted != "stopped" and not (sent.get("toast") and res.aborted is None):
                 mo.notify(mo.APP_NAME, text, ok=res.aborted is None)
-            if res.aborted != "stopped" and search.normalize(st.get("search"))["auto"]:
+            if not managed and res.aborted != "stopped" and search.normalize(st.get("search"))["auto"]:
                 self.search_start()   # индекс поиска обновляется в фоне; загрузку это не задерживает
         except Exception as e:
             msg = mo.describe_error(e)
             self.last_result = {"ok": False, "text": f"Ошибка: {msg}", "aborted": "error"}
             self.rep.log(f"Ошибка: {msg}", "error")
-            mo.notify(mo.APP_NAME, f"Ошибка: {msg}", ok=False)
-            if params.get("auto"):
+            if not managed:
+                mo.notify(mo.APP_NAME, f"Ошибка: {msg}", ok=False)
+            if auto and not managed:
                 watch.record_result(self.data_dir, False, f"Автообновление не вышло: {msg}", time.time())
         finally:
             self._cal_badge_at = -99.0     # сроки могли измениться — значок пересчитать сразу
             if self.client:
                 self.client.control = self.idle_control
-            with self.lock:
-                completed = bool(res is not None and self.last_result and self.last_result.get("ok")
-                                 and self.control and not self.control.stopped)
-                self.job_state = "idle"
-                self.control = None
-                if completed and self.download_queue:
-                    self.completed_course_ids.update(self.active_course_ids)
-                self.active_course_ids = ()
-                if self.download_queue and (not completed or not self.start_job(self.download_queue.popleft())["ok"]):
-                    self.download_queue.clear()
-                    self.rep.log("Очередь загрузки отменена. Выберите нужные курсы, чтобы запустить их снова.", "warn")
-                if self.job_state == "idle" and not self.armed:
-                    self.completed_course_ids.clear()
+            if not managed:
+                self._finish_course_job(bool(res is not None and self.last_result and self.last_result.get("ok")))
+
+    def _finish_course_job(self, completed):
+        with self.lock:
+            completed = completed and self.control and not self.control.stopped
+            self.job_state = "idle"
+            self.control = None
+            if completed and self.download_queue:
+                self.completed_course_ids.update(self.active_course_ids)
+            self.active_course_ids = ()
+            if self.download_queue and (not completed or not self.start_job(self.download_queue.popleft())["ok"]):
+                self.download_queue.clear()
+                self.rep.log("Очередь загрузки отменена. Выберите нужные курсы, чтобы запустить их снова.", "warn")
+            if self.job_state == "idle" and not self.armed:
+                self.completed_course_ids.clear()
 
     def _schedule_job(self, params):
         t0 = time.monotonic()
@@ -2201,16 +2326,18 @@ class App:
                 text += ". " + res["note"]
             self.last_result = {"ok": True, "text": text, "aborted": None, "kind": "schedule"}
             self.rep.log(text)
-            mo.notify(mo.APP_NAME, text)
+            if not params.get("managed"):
+                mo.notify(mo.APP_NAME, text)
         except (mo.Stopped, KeyboardInterrupt):
             self.last_result = {"ok": False, "text": "Сохранение расписания остановлено", "aborted": "stopped", "kind": "schedule"}
         except Exception as e:
             self.last_result = {"ok": False, "text": f"Расписание: {mo.describe_error(e)}", "aborted": "error", "kind": "schedule"}
             self.rep.log(self.last_result["text"], "error")
         finally:
-            with self.lock:
-                self.job_state = "idle"
-                self.control = None
+            if not params.get("managed"):
+                with self.lock:
+                    self.job_state = "idle"
+                    self.control = None
 
 
     def _schedule_job_other(self, params, t0):
@@ -3031,9 +3158,10 @@ class App:
             self._cal_badge_at = -99.0
             if self.client:
                 self.client.control = self.idle_control
-            with self.lock:
-                self.job_state = "idle"
-                self.control = None
+            if not params.get("managed"):
+                with self.lock:
+                    self.job_state = "idle"
+                    self.control = None
 
     # ── правила скачивания ──
     # ── «Что нового» ──
@@ -3447,6 +3575,7 @@ def change_account(app, registry, ids, active, action, account):
     if replacement is None:
         return {"ok": True}
     replacement.keep_running = app.keep_running
+    replacement.quiet_auto = app.quiet_auto
     replacement.window_seen = app.window_seen
     replacement.server_port = app.server_port
     if replacement.server_port is not None:
@@ -4121,7 +4250,7 @@ class Handler(BaseHTTPRequestHandler):
                       "has_cache": self.app.OFFLINE_FILE.exists()},
             "net": {**self.app.net, "checking": self.app.probe_lock.locked()}, "geo": self.app.geo,
             "job": {**self.app.download_queue_info(), "kind": self.app.job_kind,
-                    "started": self.app.job_started, "result": self.app.last_result, **snap},
+                    "started": self.app.job_started, "result": self.app.last_result, "auto_section": self.app.auto_section, **snap},
             "settings": {**{k: st.get(k) for k in ("mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours",
                                                    "quiet_hours_on", "schedule_on", "schedule_time", "wait_for_server",
                                                    "use_system_proxy", "original_names", "index_in_mode2", "no_geo_check", "android_wakelock")},
@@ -4263,14 +4392,16 @@ def hand_off(old: dict, timeout: float = 75.0) -> bool:
     return False
 
 
-def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
+def gui_main(no_window=False, port=0, keep_running=False, on_ready=None, *, background_watch=False, quiet_auto=False):
     global APP, LAUNCH_TOKEN
     mo.ensure_console_utf8()
     mo.load_env()
     migrated = mo.prepare_data_dir()
     restart = os.environ.pop("MOODLE_OFFLINE_RESTART", "") == "1"      # нас запустила кнопка «Перезапустить»: прежнюю копию нужно заменить, а не открывать её окно
-    old = running_instance() if not no_window else None
+    old = running_instance() if not no_window or background_watch else None
     if old:
+        if background_watch:
+            return 0
         ov = old.get("version")
         if not restart and (ov == mo.VERSION or (ov and updater.is_newer(ov, mo.VERSION))):
             # та же (или более новая) версия уже работает — просто открываем её окно
@@ -4289,6 +4420,7 @@ def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
         updater.cleanup_later(os.path.abspath(sys.executable))  # остатки обновления рядом с программой (прежний файл, недокачанное); с повторами: прежний процесс ещё завершается
     accounts = Accounts(mo.DATA_DIR, mo.DEFAULT_OUT)
     APP = make_account_app(accounts, accounts.data["active"])
+    APP.quiet_auto = quiet_auto
     LAUNCH_TOKEN = secrets.token_urlsafe(18)
     if migrated:
         APP.rep.log(f"Данные прошлой версии перенесены из {migrated['from']} (файлов: {migrated['files']}). Старая папка осталась как была.")
@@ -4314,6 +4446,8 @@ def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
         print("Закрыть вкладку можно — программа продолжит работать. Остановить: Ctrl+C здесь или кнопка «Остановить программу» в окне.")
         if APP.settings.get("android_wakelock"):
             android.wake_lock(True)
+    elif background_watch:
+        print("Автообновление запущено в фоне. Чтобы открыть окно, запустите Moodle Offline.")
     else:
         print(f"{mo.APP_NAME} {mo.VERSION}: интерфейс открыт в отдельном окне.")
         print(f"Если окно не появилось, откройте в браузере: {url}")

@@ -28,6 +28,13 @@ check("окно: 24:00 как начало не принимается", w.norm_
 check("окно: одинаковые границы = весь день", w.norm_window({"from": "08:00", "to": "08:00"}) == {"days": list(range(7)), "from": "00:00", "to": "24:00"})
 check("окно: пустые дни = все дни", w.norm_window({"days": []})["days"] == list(range(7)))
 check("normalize идемпотентна", w.normalize(w.normalize({"check": {"interval": 120, "window": {"days": [0, 1], "from": "09:00", "to": "18:00"}}}))["check"]["interval"] == 120)
+check("новая настройка: все разделы, раз в день, уведомление выключено",
+      w.normalize({})["auto"]["sections"] == list(w.SECTIONS) and w.normalize({})["auto"]["every"] == 1440
+      and not w.normalize({})["auto"]["notify_start"])
+check("старое автообновление продолжает обновлять курсы",
+      w.normalize({"auto": {"enabled": True}})["auto"]["sections"] == ["courses"])
+check("набор разделов очищается и приводится к порядку обработки",
+      w.normalize({"auto": {"sections": ["grades", "courses", "grades", "unknown"]}})["auto"]["sections"] == ["courses", "grades"])
 
 # ── in_window / next_open ──
 def dt(s): return datetime.strptime(s, "%Y-%m-%d %H:%M")      # 2026-11-09 — понедельник
@@ -103,6 +110,12 @@ check("в окне → да", due(Aw, now=dt(f"{mon} 22:30"))[0] is True)
 na = w.next_auto(A, {"last_attempt": now.timestamp() - 10 * 60}, now)
 check("next_auto = последний запуск + every", na == datetime.fromtimestamp(now.timestamp() - 600 + 3600), str(na))
 check("next_auto выключено → None, никогда не запускалось → сейчас", w.next_auto(w.normalize({})["auto"], {}, now) is None and w.next_auto(A, {}, now) == now)
+daily = {**A, "every": 1440}
+night_run = {"last_attempt": dt(f"{mon} 22:30").timestamp()}
+check("каждый день: повторно в тот же день не запускается", not due(daily, night_run, dt(f"{mon} 23:30"))[0])
+check("каждый день: на следующий день запускается в разрешённое время", due(daily, night_run, dt(f"{tue} 08:30"))[0])
+check("после незавершённого запуска действует интервал повтора",
+      due(daily, {**night_run, "running": True}, dt(f"{mon} 23:30"))[0])
 cfg = w.normalize({"auto": {"enabled": True}})
 s = w.summary(cfg, {"auto": {}, "check": {}}, now)
 check("summary: подписи", "каждые 30 с" in s["check"] and "раз в 6 ч" in s["auto"] and "следующее" in s["auto"], str(s))
