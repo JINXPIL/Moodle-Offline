@@ -89,6 +89,80 @@ class AccountsTest(unittest.TestCase):
         self.assertFalse(error["ok"])
         self.assertIn("другой аккаунт", error["error"])
 
+    def test_purge_removes_only_inactive_profile_and_requires_confirmation(self):
+        first = gui.APP
+        first._out().mkdir()
+        sentinel = first._out() / "keep.txt"
+        sentinel.write_text("first")
+        second = self.action("add")
+        saved = second._out() / "course.txt"
+        saved.parent.mkdir(parents=True)
+        saved.write_text("second")
+        second.save_settings()
+        second.vault.save_secret({"username": "second"})
+        self.assertFalse(gui.account_action(second, "purge_preview", second.account_id)["ok"])
+        first = self.action("switch", "default")
+
+        plan = gui.account_action(first, "purge_preview", second.account_id)
+        self.assertEqual(plan["paths"], [str(second.data_dir.resolve())])
+        self.assertFalse(gui.purge_account(first, second.account_id, "wrong")["ok"])
+        self.assertTrue(saved.is_file())
+        self.assertTrue(gui.purge_account(first, second.account_id, plan["confirmation"])["ok"])
+        self.assertFalse(second.data_dir.exists())
+        self.assertTrue(sentinel.is_file())
+        self.assertEqual(self.registry.data["ids"], ["default"])
+
+    def test_purge_preserves_other_files_in_custom_materials_folder(self):
+        active = self.action("add")
+        legacy = gui.mo.Vault(self.registry.root)
+        out = self.root / "common"
+        course = out / "Course"
+        course.mkdir(parents=True)
+        (course / gui.mo.COURSE_JSON).write_text('{"id":42}')
+        sentinel = out / "family-documents.txt"
+        sentinel.write_text("keep")
+        legacy.save_settings({"out_dir": str(out)})
+        root_file = self.registry.root / "gui.json"
+        root_file.write_text("instance record")
+        plan = gui.account_action(active, "purge_preview", "default")
+        self.assertTrue(plan["ok"], plan)
+        self.assertTrue(gui.purge_account(active, "default", plan["confirmation"])["ok"])
+        self.assertFalse(course.exists())
+        self.assertTrue(sentinel.is_file())
+        self.assertTrue(root_file.is_file())
+        self.assertFalse(legacy.settings_path.exists())
+
+    def test_purge_rechecks_targets_after_preview(self):
+        second = self.action("add")
+        second.save_settings()
+        first = self.action("switch", "default")
+        plan = gui.account_action(first, "purge_preview", second.account_id)
+        self.assertTrue(plan["ok"], plan)
+        first._out().mkdir()
+        second.settings["out_dir"] = str(first._out())
+        second.save_settings()
+        self.assertFalse(gui.purge_account(first, second.account_id, plan["confirmation"])["ok"])
+        self.assertTrue(first._out().is_dir())
+        self.assertIn(second.account_id, self.registry.data["ids"])
+
+    def test_purge_can_retry_if_a_file_is_busy(self):
+        second = self.action("add")
+        second.save_settings()
+        first = self.action("switch", "default")
+        plan = gui.account_action(first, "purge_preview", second.account_id)
+        with patch("accounts.shutil.rmtree", side_effect=PermissionError("busy")):
+            self.assertFalse(gui.purge_account(first, second.account_id, plan["confirmation"])["ok"])
+        self.assertIn(second.account_id, self.registry.data["ids"])
+        self.assertIsNone(self.registry.purging)
+        self.assertTrue(gui.purge_account(first, second.account_id, plan["confirmation"])["ok"])
+
+    def test_purge_rejects_folder_containing_shared_program_data(self):
+        active = self.action("add")
+        gui.mo.Vault(self.registry.root).save_settings({"out_dir": str(self.root)})
+        plan = gui.account_action(active, "purge_preview", "default")
+        self.assertFalse(plan["ok"])
+        self.assertTrue(self.registry.path.is_file())
+
     def test_switch_invalidates_previous_windows_and_keeps_launcher(self):
         token = gui.APP.token
         self.enterContext(patch.object(gui, "LAUNCH_TOKEN", "test-launcher"))
