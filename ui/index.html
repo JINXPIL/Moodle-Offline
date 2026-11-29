@@ -350,6 +350,10 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 .modal-box header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .modal-box header b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-box iframe{flex:1;border:0;background:#fff}
+.lecture-viewport{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;background:#ced1d3}
+.lecture-viewport iframe{width:100%;min-height:0;display:block}
+.lecture-viewport.scaled iframe{flex:none}
+#mLectureZoom{min-width:45px;text-align:center;font-variant-numeric:tabular-nums}
 .pdf-preview,.office-preview{flex:1;min-height:0;display:flex;flex-direction:column}
 #mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
@@ -1767,7 +1771,18 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
           </div>
   </div>
 </div></div>
-<div class="modal hidden" id="modal"><div class="modal-box"><header><b id="mTitle"></b><button class="btn" id="mOpen">Открыть в программе</button><button class="btn" id="mReveal">Показать в папке</button><button class="btn" id="mFullscreen" aria-pressed="false">На весь экран</button><button class="icon-btn" id="mClose" aria-label="Закрыть просмотр"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><iframe id="mFrame"></iframe>
+<div class="modal hidden" id="modal"><div class="modal-box"><header><b id="mTitle"></b><button class="btn" id="mOpen">Открыть в программе</button><button class="btn" id="mReveal">Показать в папке</button><button class="btn" id="mFullscreen" aria-pressed="false">На весь экран</button><button class="icon-btn" id="mClose" aria-label="Закрыть просмотр"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="pdf-tools hidden" id="mLectureTools">
+    <div class="pdf-controls" role="group" aria-label="Масштаб лекции">
+      <button class="btn" id="mLectureMinus" aria-label="Уменьшить масштаб лекции">−</button><output id="mLectureZoom" aria-live="polite">100%</output>
+      <button class="btn" id="mLecturePlus" aria-label="Увеличить масштаб лекции">+</button><button class="btn" id="mLectureFit">Вписать</button>
+    </div>
+    <div class="pdf-controls" role="group" aria-label="Скачать лекцию">
+      <button class="btn primary" id="mLecturePdf">Скачать PDF</button><button class="btn" id="mLectureHtml">Скачать HTML</button>
+    </div>
+    <span id="mLectureStatus" role="status"></span>
+  </div>
+  <div class="lecture-viewport" id="mFrameView"><iframe id="mFrame" title="Содержимое файла"></iframe></div>
   <div id="mPdf" class="pdf-preview hidden">
     <div id="mPdfTools" class="pdf-tools hidden">
       <div class="pdf-controls" role="group" aria-label="Страницы PDF"><button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button><span id="mPdfCount" aria-live="polite"></span><button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button></div>
@@ -3227,10 +3242,83 @@ async function loadOfficePage(number){
 }
 $("#mOfficePrev").onclick = () => loadOfficePage(officePage - 1);
 $("#mOfficeNext").onclick = () => loadOfficePage(officePage + 1);
-function preview(p, hash = ""){
-  clearPdfPage(); clearOfficePage(); mPath = p; $("#mTitle").textContent = p.split("/").pop();
+let lecture = null, lectureZoom = null, lectureRevision = 0;
+function setLecture(info){
+  lecture = info;
+  lectureZoom = null;
+  $("#mLectureTools").classList.toggle("hidden", !info);
+  $("#mLecturePdf").classList.toggle("hidden", !info?.pdf);
+  $("#mLectureHtml").textContent = IS_APK() ? "Поделиться HTML" : "Скачать HTML";
+  $("#mLectureStatus").textContent = "";
+  $("#mLecturePdf").disabled = $("#mLectureHtml").disabled = false;
+  $("#mOpen").textContent = info ? "Открыть в браузере" : "Открыть в программе";
+  if (info) $("#mTitle").textContent = info.name;
+  const view = $("#mFrameView");
+  view.classList.toggle("scaled", !!info);
+  view.scrollTo(0, 0);
+  if (info) resizeLecture();
+  else $("#mFrame").style.cssText = "";
+}
+function resizeLecture(){
+  if (!lecture) return;
+  const view = $("#mFrameView"), frame = $("#mFrame");
+  const fitWidth = view.offsetWidth, fitHeight = view.offsetHeight;
+  const fit = Math.min((fitWidth - 4) / lecture.width, (fitHeight - 4) / lecture.height);
+  const factor = lectureZoom ?? Math.max(0.1, fit);
+  const width = lectureZoom === null ? fitWidth : view.clientWidth;
+  const height = lectureZoom === null ? fitHeight : view.clientHeight;
+  frame.style.zoom = factor;
+  frame.style.width = Math.max(lecture.width, Math.floor(width / factor)) + "px";
+  frame.style.height = Math.max(lecture.height, Math.floor(height / factor)) + "px";
+  $("#mLectureZoom").textContent = Math.round(factor * 100) + "%";
+  $("#mLectureMinus").disabled = factor <= .25;
+  $("#mLecturePlus").disabled = factor >= 3;
+}
+if (window.ResizeObserver) new ResizeObserver(resizeLecture).observe($("#mFrameView"));
+$("#mLectureFit").onclick = () => { lectureZoom = null; resizeLecture(); };
+function adjustLectureZoom(step){
+  const zoom = Number($("#mFrame").style.zoom) || 1;
+  lectureZoom = Math.max(.25, Math.min(3, Math.round((zoom + step) * 100) / 100));
+  resizeLecture();
+}
+$("#mLectureMinus").onclick = () => adjustLectureZoom(-.25);
+$("#mLecturePlus").onclick = () => adjustLectureZoom(.25);
+async function downloadLecture(format){
+  const id = lectureRevision, path = mPath, name = lecture.name, status = $("#mLectureStatus");
+  const url = "/api/lecture/export?" + new URLSearchParams({path, format});
+  $("#mLecturePdf").disabled = $("#mLectureHtml").disabled = true;
+  status.textContent = "Готовлю файл…";
+  try {
+    if (IS_APK() && format === "html") {
+      const result = await api("/api/lecture/share", {path});
+      if (!result.ok) throw new Error(result.error);
+      if (id === lectureRevision) status.textContent = "Файл готов.";
+      return;
+    }
+    const r = await fetch(url, {headers: {"X-Token": T}});
+    if (!r.ok) throw new Error((await r.json()).error);
+    if (id !== lectureRevision) return;
+    const link = document.createElement("a");
+    const blob = URL.createObjectURL(await r.blob());
+    if (id === lectureRevision) {
+      link.href = blob; link.download = name + "." + format;
+      document.body.append(link); link.click(); link.remove();
+      status.textContent = "Файл готов.";
+    }
+    setTimeout(() => URL.revokeObjectURL(blob), 1000);
+  } catch (e) {
+    if (id === lectureRevision) status.textContent = e.message || "Не удалось скачать лекцию.";
+  } finally {
+    if (id === lectureRevision) $("#mLecturePdf").disabled = $("#mLectureHtml").disabled = false;
+  }
+}
+$("#mLecturePdf").onclick = () => downloadLecture("pdf");
+$("#mLectureHtml").onclick = () => downloadLecture("html");
+async function preview(p, hash = ""){
+  const id = ++lectureRevision;
+  clearPdfPage(); clearOfficePage(); setLecture(null); mPath = p; $("#mTitle").textContent = p.split("/").pop();
   const f = $("#mFrame"), pdf = /\.pdf$/i.test(p), office = Boolean(officeFormat(p));
-  f.classList.toggle("hidden", pdf || office); $("#mPdf").classList.toggle("hidden", !pdf);
+  $("#mFrameView").classList.toggle("hidden", pdf || office); $("#mPdf").classList.toggle("hidden", !pdf);
   $("#mOffice").classList.toggle("hidden", !office);
   $("#modal").classList.remove("hidden");
   if (pdf) {
@@ -3246,7 +3334,13 @@ function preview(p, hash = ""){
     return loadOfficePage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
   }
   if (SANDBOXED.test(p)) f.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"); else f.removeAttribute("sandbox");
-  f.src = fileUrl(p) + hash;
+  if (/\.html?$/i.test(p)) {
+    f.src = "about:blank";
+    const info = await api("/api/lecture?" + new URLSearchParams({path: p})).catch(() => null);
+    if (id !== lectureRevision) return;
+    if (info?.ok) setLecture(info);
+  }
+  f.src = fileUrl(lecture?.path || p) + hash;
 }
 const previewModal = $("#modal");
 const previewIsFull = () => document.fullscreenElement === previewModal || previewModal.classList.contains("preview-full");
@@ -3271,7 +3365,7 @@ $("#mFullscreen").onclick = async () => {
   updatePreviewFullscreen();
 };
 document.addEventListener("fullscreenchange", updatePreviewFullscreen);
-$("#mClose").onclick = () => { leavePreviewFullscreen(); clearPdfPage(); clearOfficePage(); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
+$("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
   if (accountsDialog.open) { accountsDialog.close(); return true; }
@@ -3283,8 +3377,14 @@ window.moBack = () => {
   if (CV) { closeCourse(); return true; }
   return false;
 };
-$("#mOpen").onclick = () => api("/api/open", {path: mPath, external: true});
-$("#mReveal").onclick = () => api("/api/open", {path: mPath, reveal: true});
+$("#mOpen").onclick = async () => {
+  const r = await (lecture ? apiRaw : api)("/api/open", {path: mPath, external: true}).catch(() => ({}));
+  if (!r.ok) toast(r.error || "Не удалось открыть файл", "bad");
+};
+$("#mReveal").onclick = async () => {
+  const r = await api("/api/open", {path: mPath, reveal: true}).catch(() => ({}));
+  if (!r.ok) toast(r.error || "Не удалось показать файл в папке", "bad");
+};
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || previewModal.classList.contains("hidden")) return;
   if (previewIsFull()) { e.preventDefault(); leavePreviewFullscreen(); }
