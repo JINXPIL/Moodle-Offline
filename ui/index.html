@@ -1606,7 +1606,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </main>
   <section class="dock collapsed" id="dock">
     <div class="dock-head">
-      <h3>Загрузки</h3><span class="state" id="jobState">Ожидание</span><span class="counts" id="counts"></span>
+      <h3>Загрузки</h3><span class="state" id="jobState">Ожидание</span><span class="counts" id="queueCount"></span><span class="counts" id="counts"></span>
       <button class="icon-btn" id="dockClose" title="Закрыть" aria-label="Закрыть"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <div class="tabs"><button class="tab on" data-tab="files">Файлы</button><button class="tab" data-tab="errors">Ошибки</button><button class="tab" data-tab="log">Журнал</button>
         <button class="icon-btn" id="collapse" title="Свернуть"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg></button></div>
@@ -2250,11 +2250,26 @@ $("#selNone").onclick = () => { selected.clear(); saveSel(); renderGrid(); };
 $("#refreshBtn").onclick = async () => { await api("/api/refresh_courses", {}); loadCourses(); toast("Список курсов обновлён"); };
 let selTimer; function saveSel(){ clearTimeout(selTimer); selTimer = setTimeout(() => api("/api/settings", {course_ids: [...selected]}), 400); }
 function updateSelInfo(){
-  const n = selected.size, busy = S && S.job.state !== "idle";
-  $("#startBtn").textContent = n ? `Скачать выбранные (${n})` : "Скачать выбранные";
-  $("#startBtn").disabled = !n || busy; $("#syncBtn").disabled = !n || busy;
-  $("#startBtn").title = n ? "Можно закрыть окно во время загрузки — она завершится в фоне, придёт уведомление." : "Отметьте курсы галочкой в углу карточки. Нажатие на саму карточку открывает курс.";
+  const j = S?.job, busy = j && j.state !== "idle", queueing = j?.can_queue;
+  const scheduled = new Set(j?.scheduled_courses || []);
+  const n = selected.size, available = queueing ? [...selected].filter(id => !scheduled.has(id)).length : n;
+  const button = $("#startBtn"), sync = $("#syncBtn");
+  const label = queueing ? "Добавить в очередь" : "Скачать выбранные";
+  button.textContent = available ? `${label} (${available})` : label;
+  button.disabled = sync.disabled = !available || (busy && !queueing);
+  button.title = queueing ? "Новые курсы начнут скачиваться после текущей загрузки."
+    : n ? "Можно закрыть окно во время загрузки — она завершится в фоне, придёт уведомление."
+    : "Отметьте курсы галочкой в углу карточки. Нажатие на саму карточку открывает курс.";
+  sync.textContent = queueing ? "Синхронизировать позже" : "Синхронизация";
   $("#coursesView").classList.toggle("has-sel", n > 0);   // на телефоне кнопки — плашка над вкладками, пока что-то выбрано
+  const courseButton = $("#cvDl");
+  if (courseButton && CV) {
+    const queued = (j?.queued_courses || []).includes(CV.c.id);
+    const already = scheduled.has(CV.c.id);
+    courseButton.disabled = already || (busy && !queueing);
+    courseButton.textContent = queued ? "В очереди" : already ? (busy ? "Уже в этой загрузке" : "Загрузка запланирована")
+      : queueing ? "Добавить в очередь" : CV.d.downloaded ? "Обновить курс" : "Скачать курс";
+  }
 }
 async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); }
 /* ── данные программы: где лежат и перенос с прошлой версии ── */
@@ -2537,6 +2552,11 @@ async function start(sync, ignoreGeo=false, ids=null){
   const r = await api("/api/start", body);
   if (r.geo) { if (confirm(r.geo + "\n\nВсё равно начать?")) return start(sync, true, ids); return; }
   if (!r.ok) { if (r.need_login) api("/api/relogin", {}); return toast(r.error || "Не удалось начать", "bad"); }
+  if (r.queued) {
+    if (!NARROW.matches) showDock();
+    toast(r.added ? `В очередь добавлено курсов: ${r.added}.` : "Выбранные курсы уже запланированы.", "ok");
+    return;
+  }
   if (r.armed) toast("Moodle сейчас недоступен — начну автоматически, как только он оживёт.");
   else if (!NARROW.matches && !bgHinted) { bgHinted = true; toast("Загрузка идёт в фоне — окно можно закрыть, придёт уведомление."); }   // на телефоне то же говорит подсказка в showDock
   showDock();
@@ -2545,7 +2565,11 @@ $("#startBtn").onclick = () => start(false);
 $("#syncBtn").onclick = () => start(true);
 $("#pauseBtn").onclick = () => api(S.job.state === "paused" ? "/api/resume" : "/api/pause", {});
 $("#skipBtn").onclick = () => api("/api/skip", {});
-$("#stopBtn").onclick = () => { if (confirm("Остановить загрузку? Прогресс сохранится, при следующем запуске продолжу с этого места.")) api(S.job.armed ? "/api/disarm" : "/api/stop", {}); };
+$("#stopBtn").onclick = () => {
+  const queue = S.job.queued_courses?.length ? " Курсы будут удалены из очереди." : "";
+  if (confirm("Остановить загрузку? Прогресс сохранится, при следующем запуске продолжу с этого места." + queue))
+    api(S.job.armed && S.job.state === "idle" ? "/api/disarm" : "/api/stop", {});
+};
 $("#collapse").onclick = () => $("#dock").classList.toggle("collapsed");
 /* на узком экране (телефон) вкладки уезжают в нижнюю панель, на широком возвращаются в шапку */
 const NARROW = matchMedia("(max-width:700px)");
@@ -3132,6 +3156,9 @@ function renderJob(j){
   $("#jobState").textContent = txt; $("#jobState").className = "state " + cls;
   const c = j.counts || {};
   $("#counts").textContent = (c.new || c.skipped || c.failed) ? `новых ${c.new} · ${hsize(c.bytes)} · уже было ${c.skipped}` + (c.failed ? ` · ошибок ${c.failed}` : "") : "";
+  const queued = j.queued_courses || [];
+  $("#queueCount").textContent = queued.length ? `В очереди: ${queued.length}` : "";
+  $("#queueCount").title = queued.map(id => courses.find(course => course.id === id)?.fullname || id).join("\n");
   const busy = j.state !== "idle";
   $(".dock .now").classList.toggle("idle", !busy && !j.armed);
   $("#pauseBtn").disabled = !busy || j.state === "stopping"; $("#skipBtn").disabled = !j.file; $("#stopBtn").disabled = !busy && !j.armed;
@@ -4665,6 +4692,7 @@ function bindCV(){
   $$("#courseView [data-nta]").forEach(b => b.onclick = () => openNote(null, {course: c.id, course_name: d.fullname || c.fullname || "", item: b.dataset.nta, item_name: b.dataset.ntn}));
   $$("#courseView [data-nt]").forEach(b => b.onclick = () => openNote(b.dataset.nt));
   on("cvDl", () => { selected.add(c.id); saveSel(); start(false, false, [c.id]); });
+  updateSelInfo();
   const q = $("#cvQ"); if (q) q.oninput = e => { cvQ = e.target.value.trim().toLowerCase(); const pos = e.target.selectionStart; renderCourse(); const n = $("#cvQ"); n.focus(); n.setSelectionRange(pos, pos); };
   $$("#courseView .chip").forEach(b => b.onclick = () => { cvK = b.dataset.k; renderCourse(); });
   $$("#courseView [data-rd]").forEach(b => b.onclick = () => rdOpen(b.dataset.rd, b.dataset.rdn));

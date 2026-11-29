@@ -34,7 +34,7 @@ order = [tb.index(x) for x in ['id="selAll"', 'id="selNone"', 'id="dlBar"', 'id=
 check("3. порядок: «Выбрать все», «Снять», «Скачать выбранные», «Синхронизация», «Вид», «Обновить»", order == sorted(order), str(order))
 check("4. #selInfo (подпись под кнопками) убран и из разметки, и из скрипта", "selInfo" not in html)
 check("5. #startBtn / #syncBtn в странице однократно", html.count('id="startBtn"') == 1 and html.count('id="syncBtn"') == 1)
-check("6. подсказка про закрытие окна переехала в title кнопки", 'закрыть окно во время загрузки' in script and '$("#startBtn").title' in script)
+check("6. подсказка про закрытие окна есть в title кнопки", 'закрыть окно во время загрузки' in script and 'button.title' in script)
 check("7. у «Синхронизации» есть title с полным названием (быстрая, только новое)", re.search(r'id="syncBtn" title="Быстрая синхронизация[^"]*только новое', tb) is not None)
 
 # --- ПК
@@ -62,10 +62,12 @@ check("17. кнопка скачивания забирает свободное
 # --- скрипт
 fn = script[script.index("function updateSelInfo"):script.index("async function loadCourses")]
 check("18. updateSelInfo ставит класс has-sel на #coursesView (n > 0)", 'classList.toggle("has-sel", n > 0)' in fn and '$("#coursesView")' in fn)
-check("19. updateSelInfo: «Скачать выбранные (N)» / без числа, неактивны без выбора и во время загрузки", "Скачать выбранные (${n})" in fn and '"Скачать выбранные"' in fn and "disabled = !n || busy" in fn)
+check("19. «Добавить в очередь» доступно во время загрузки, если выбраны новые курсы",
+      '"Добавить в очередь"' in fn and '"Скачать выбранные"' in fn and
+      "disabled = !available || (busy && !queueing)" in fn and "scheduled.has(id)" in fn)
 sb = script[script.index("function setBarVars"):script.index("addEventListener(\"resize\", setBarVars)")]
 check("20. setBarVars пишет --dl-h, а ResizeObserver следит за #dlBar", '"--dl-h"' in sb and 'ro.observe($("#dlBar"))' in sb)
-st_fn = script[script.index("async function start("):script.index("async function start(") + 900]
+st_fn = script[script.index("async function start("):script.index('$("#startBtn").onclick')]
 check("21. подсказка «окно можно закрыть» — один раз за запуск и не на телефоне (там своя в showDock)", "bgHinted" in st_fn and "!NARROW.matches" in st_fn and "let bgHinted = false" in script)
 check("22. кнопки по-прежнему запускают загрузку и синхронизацию", '$("#startBtn").onclick = () => start(false)' in script and '$("#syncBtn").onclick = () => start(true)' in script)
 check("23. плашка — внутри .toolbar: в окне курса (строка прячется) она тоже скрыта", 'classList.add("hidden")' in script and '$(".content .toolbar").classList.add("hidden")' in script)
