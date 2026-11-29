@@ -20,6 +20,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -46,6 +47,7 @@ import watch
 import electives as el
 import folders
 import iotapi
+import ispring
 import lk
 import oldver
 import office_preview
@@ -3783,6 +3785,39 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
+    def _lecture_info(self, rel):
+        out = self.app._out()
+        lecture = ispring.detect(out / rel, out)
+        if not lecture:
+            return None
+        return lecture, lecture.player.relative_to(out.resolve()).as_posix()
+
+    def _serve_lecture_export(self, q):
+        info = self._lecture_info(q.get("path", ""))
+        if not info:
+            return self._send(404, {"error": "Лекция iSpring не найдена."})
+        lecture, _ = info
+        name = lecture.player.parent.parent.name
+        try:
+            document = ispring.printable(lecture)
+            if q.get("format") == "html":
+                return self._send(200, document, "text/html; charset=utf-8", {
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.html')}",
+                })
+            browser = mo.find_browser()
+            if not browser:
+                return self._send(409, {"error": "Для PDF нужен Edge, Chrome или Chromium. Можно скачать HTML со всеми слайдами."})
+            with tempfile.TemporaryDirectory(prefix="mo-lecture-") as tmp:
+                source, pdf = Path(tmp) / "lecture.html", Path(tmp) / "lecture.pdf"
+                source.write_bytes(document)
+                if not mo.html_to_pdf(browser, source, pdf):
+                    return self._send(422, {"error": "Не удалось собрать PDF. Попробуйте скачать HTML."})
+                return self._send(200, pdf.read_bytes(), "application/pdf", {
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.pdf')}",
+                })
+        except (ValueError, OSError) as e:
+            return self._send(422, {"error": mo.describe_error(e)})
+
     def _serve_pdf_page(self, q):
         out = Path(self.app.settings.get("out_dir") or self.app.default_out)
         target = out / q.get("path", "")
@@ -3856,6 +3891,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         if u.path == "/api/pdf/page":
             return self._serve_pdf_page(q)
+        if u.path == "/api/lecture":
+            info = self._lecture_info(q.get("path", ""))
+            if not info:
+                return self._send(200, {"ok": False})
+            lecture, rel = info
+            return self._send(200, {"ok": True, "width": lecture.width, "height": lecture.height,
+                                    "path": rel, "name": lecture.player.parent.parent.name,
+                                    "pdf": not ANDROID and bool(mo.find_browser())})
+        if u.path == "/api/lecture/export":
+            return self._serve_lecture_export(q)
         if u.path == "/api/office/page":
             return self._serve_office_page(q)
         if u.path == "/api/state":
@@ -4191,10 +4236,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "risky": True, "error": f"«{target.name}» — программа или сценарий: из окна такие файлы "
                                         "не запускаются. Если доверяете автору, откройте его сами — кнопка «Показать в папке»."})
             try:
-                open_path(target, reveal=bool(b.get("reveal")))
+                lecture = self._lecture_info(rel) if not b.get("reveal") and target.is_file() else None
+                if lecture:
+                    port = self.server.server_address[1]
+                    url = f"http://127.0.0.1:{port}/f/{self.app.token}/{quote(lecture[1])}"
+                    if not (android.open_url(url) if ANDROID else webbrowser.open(url)):
+                        return self._send(200, {"ok": False, "error": "Не удалось открыть браузер."})
+                else:
+                    open_path(target, reveal=bool(b.get("reveal")))
             except Exception as e:
                 return self._send(200, {"ok": False, "error": str(e)})
             return self._send(200, {"ok": True})
+        if p == "/api/lecture/share":
+            info = self._lecture_info(b.get("path", ""))
+            if not android.is_apk() or not info:
+                return self._send(200, {"ok": False, "error": "Не удалось найти лекцию для отправки."})
+            lecture, rel = info
+            try:
+                target = self.app._out() / "Перенос" / "Лекции" / hashlib.sha256(rel.encode()).hexdigest()[:16] / (
+                    lecture.player.parent.parent.name + ".html")
+                mo.write_text_atomic(target, ispring.printable(lecture).decode("utf-8"))
+                if android.share_file(target):
+                    return self._send(200, {"ok": True})
+            except (ValueError, OSError) as e:
+                return self._send(200, {"ok": False, "error": mo.describe_error(e)})
+            return self._send(200, {"ok": False, "error": "Не удалось открыть меню отправки."})
         if p == "/api/watch/settings":
             return self._send(200, self.app.watch_save(b.get("cfg") or {}))
         if p == "/api/watch/audit":
