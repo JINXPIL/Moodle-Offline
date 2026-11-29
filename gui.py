@@ -324,6 +324,9 @@ class App:
         self.job_started = None
         self.last_result = None
         self.armed = None             # параметры задания, которое стартует, когда сервер поднимется
+        self.download_queue = deque()
+        self.active_course_ids = ()
+        self.completed_course_ids = set()
         self.net = {"status": "unknown", "detail": "", "latency": None, "checked": None}
         self.geo = {"ip": None, "cc": None, "checked": False, "warning": ""}
         self.started = time.monotonic()
@@ -480,13 +483,16 @@ class App:
                 if now2 - self._tick_at > SLEEP_GAP and not self.bye_at:       # ПК спал или процесс «замораживали»: окно очнётся не сразу
                     self.last_poll = now2
                 self._tick_at = now2
-                if not self.keep_running and self.window_gone(now2) and self.job_state == "idle" and not self.armed:
-                    self.shutdown.set()
-                    break
+                with self.lock:
+                    if not self.keep_running and self.window_gone(now2) and self.job_state == "idle" and not self.armed:
+                        self.shutdown.set()
+                        break
                 if (self.login_state == "offline" and self.net["status"] in ("ok", "slow") and self.vault.load_secret()
                         and not self.offline.get("need_login")
                         and time.monotonic() - self.relogin_tried > 120):
                     threading.Thread(target=self._recover_from_offline, daemon=True).start()
+                if self.armed and self.login_state == "ok" and self.net["status"] in ("ok", "slow"):
+                    self._launch_armed()
                 try:
                     self.auto_tick()
                 except Exception as e:      # таймер не должен ронять светофор
@@ -735,11 +741,7 @@ class App:
         if self.login_state == "offline" and self.vault.load_secret() and not self.offline.get("need_login"):
             threading.Thread(target=self._recover_from_offline, daemon=True).start()
             return
-        if self.armed and self.job_state == "idle":
-            params, self.armed = self.armed, None
-            mo.notify(mo.APP_NAME, "Moodle снова доступен! Начинаю загрузку.")
-            self.rep.log("Moodle снова доступен! Начинаю загрузку.")
-            self.start_job(params)
+        self._launch_armed()
 
     def _recover_from_offline(self):
         """Moodle ожил: входим по сохранённому входу, обновляем курсы и запускаем отложенную загрузку."""
@@ -747,11 +749,24 @@ class App:
             return
         self.relogin_tried = time.monotonic()
         self.try_saved_login(True)
-        if self.login_state == "ok" and self.armed and self.job_state == "idle":
+        if self.login_state == "ok":
+            self._launch_armed()
+
+    def _launch_armed(self):
+        with self.lock:
+            if not self.armed or self.job_state != "idle" or self.shutdown.is_set():
+                return
             params, self.armed = self.armed, None
-            mo.notify(mo.APP_NAME, "Moodle снова доступен! Начинаю загрузку.")
-            self.rep.log("Moodle снова доступен! Начинаю загрузку.")
-            self.start_job(params)
+            result = self.start_job(params)
+            if not result["ok"]:
+                self.download_queue.clear()
+                self.completed_course_ids.clear()
+                self.rep.log(result["error"], "warn")
+                return
+            if result.get("armed"):
+                return
+        mo.notify(mo.APP_NAME, "Moodle снова доступен! Начинаю загрузку.")
+        self.rep.log("Moodle снова доступен! Начинаю загрузку.")
 
     def check_geo(self):
         ip, cc, svc = mo.check_ip_country(bool(self.settings.get("use_system_proxy")))
@@ -1887,11 +1902,66 @@ class App:
         return {"ok": True, "state": self.lk_state()}
 
     # ── задание ──
+    def download_queue_info(self):
+        with self.lock:
+            state = self.job_status()
+            armed_courses = self.armed and self.armed.get("kind") not in ("calendar", "schedule", "transfer")
+            can_queue = ((state == "idle" and bool(armed_courses)) or
+                         (state not in ("idle", "stopping") and self.job_kind in ("full", "sync", "auto")))
+            scheduled = list(self.active_course_ids)
+            if armed_courses:
+                scheduled.extend(self.armed.get("course_ids") or ())
+            queued = [cid for job in self.download_queue for cid in job["course_ids"]]
+            return {"state": state, "armed": bool(self.armed), "can_queue": can_queue,
+                    "scheduled_courses": scheduled + queued + sorted(self.completed_course_ids), "queued_courses": queued}
+
+    def request_download(self, params):
+        """Команда из окна: начать сразу либо добавить новые курсы после текущих."""
+        with self.lock:
+            ids = params.get("course_ids")
+            if ids is None:
+                ids = self.settings.get("course_ids") or []
+            try:
+                if not isinstance(ids, list):
+                    raise ValueError
+                ids = list(dict.fromkeys(int(cid) for cid in ids))
+            except (TypeError, ValueError, OverflowError):
+                return {"ok": False, "error": "неверный список курсов"}
+            if not ids:
+                return {"ok": False, "error": "не выбрано ни одного курса"}
+            queue = self.download_queue_info()
+            if not queue["can_queue"]:
+                return self.start_job({**params, "course_ids": ids})
+            already = set(queue["scheduled_courses"])
+            fresh = [cid for cid in ids if cid not in already]
+            if fresh:
+                self.download_queue.append({**params, "course_ids": fresh})
+                self.rep.log(f"Добавлено в очередь курсов: {len(fresh)}.")
+            return {"ok": True, "queued": True, "added": len(fresh), **self.download_queue_info()}
+
+    def stop_downloads(self, disarm=False):
+        with self.lock:
+            self.armed = None
+            self.download_queue.clear()
+            self.completed_course_ids.clear()
+            if not disarm and self.control:
+                self.control.stop()
+
     def start_job(self, params):
         with self.lock:
+            if self.shutdown.is_set():
+                return {"ok": False, "error": "программа закрывается"}
             if self.job_state != "idle":
                 return {"ok": False, "error": "загрузка уже идёт"}
+            if self.armed and params.get("kind") not in ("schedule", "transfer"):
+                return {"ok": False, "error": "загрузка уже ждёт Moodle"}
             moodle_job = params.get("kind") not in ("schedule", "transfer")
+            if params.get("kind") not in ("schedule", "transfer", "calendar"):
+                ids = params.get("course_ids") or self.settings.get("course_ids") or ()
+                try:
+                    params = {**params, "course_ids": [int(cid) for cid in ids]}
+                except (TypeError, ValueError, OverflowError):
+                    return {"ok": False, "error": "неверный список курсов"}
             if moodle_job and self.login_state == "offline" and not self.client:
                 if self.net["status"] == "down" or self.vault.load_secret():
                     self.armed = params
@@ -1905,6 +1975,7 @@ class App:
             self.job_state = "running"
             self.job_hint = "running"
             self.job_kind = params.get("kind") or ("sync" if params.get("sync") else "full")
+            self.active_course_ids = tuple(params.get("course_ids") or ()) if self.job_kind in ("full", "sync", "auto") else ()
             self.job_started = time.time()
             self.control = mo.Control(mo.parse_hours(self.settings.get("quiet_hours"))
                                       if self.settings.get("quiet_hours_on") and params.get("kind") != "transfer" else None)
@@ -1931,7 +2002,7 @@ class App:
             client = self.client
             client.control = self.control
             client.rep = self.rep
-            ids = [int(x) for x in params.get("course_ids") or self.settings.get("course_ids") or []]
+            ids = [int(x) for x in params.get("course_ids", ())]
             known = {c.id: c for c in self.courses}
             selected = [mo.Course(**{k: v for k, v in known[i].to_dict().items()}) for i in ids if i in known]
             if not selected:
@@ -1980,8 +2051,18 @@ class App:
             if self.client:
                 self.client.control = self.idle_control
             with self.lock:
+                completed = bool(res is not None and self.last_result and self.last_result.get("ok")
+                                 and self.control and not self.control.stopped)
                 self.job_state = "idle"
                 self.control = None
+                if completed and self.download_queue:
+                    self.completed_course_ids.update(self.active_course_ids)
+                self.active_course_ids = ()
+                if self.download_queue and (not completed or not self.start_job(self.download_queue.popleft())["ok"]):
+                    self.download_queue.clear()
+                    self.rep.log("Очередь загрузки отменена. Выберите нужные курсы, чтобы запустить их снова.", "warn")
+                if self.job_state == "idle" and not self.armed:
+                    self.completed_course_ids.clear()
 
     def _schedule_job(self, params):
         t0 = time.monotonic()
@@ -3595,7 +3676,7 @@ class Handler(BaseHTTPRequestHandler):
                 APP.save_settings()
             if APP.geo.get("warning") and not b.get("ignore_geo") and not APP.settings.get("no_geo_check"):
                 return self._send(200, {"ok": False, "geo": APP.geo["warning"]})
-            return self._send(200, APP.start_job({"sync": bool(b.get("sync")), "course_ids": b.get("course_ids"),
+            return self._send(200, APP.request_download({"sync": bool(b.get("sync")), "course_ids": b.get("course_ids"),
                                                   "wait_for_server": bool(b.get("wait_for_server"))}))
         if p == "/api/ui":
             return self._send(200, APP.ui.update(b))
@@ -3686,15 +3767,15 @@ class Handler(BaseHTTPRequestHandler):
                 webbrowser.open(url)
             return self._send(200, {"ok": True})
         if p == "/api/disarm":
-            APP.armed = None
+            APP.stop_downloads(disarm=True)
             return self._send(200, {"ok": True})
-        if p in ("/api/pause", "/api/resume", "/api/stop", "/api/skip"):
+        if p == "/api/stop":
+            APP.stop_downloads()
+            return self._send(200, {"ok": True})
+        if p in ("/api/pause", "/api/resume", "/api/skip"):
             c = APP.control
             if c:
-                {"/api/pause": c.pause, "/api/resume": c.resume, "/api/stop": c.stop,
-                 "/api/skip": c.skip_current}[p]()
-            if p == "/api/stop":
-                APP.armed = None
+                {"/api/pause": c.pause, "/api/resume": c.resume, "/api/skip": c.skip_current}[p]()
             return self._send(200, {"ok": True})
         if p == "/api/geo":
             return self._send(200, APP.check_geo())
@@ -3768,7 +3849,7 @@ class Handler(BaseHTTPRequestHandler):
                       "offline": APP.offline if APP.login_state == "offline" else None,
                       "has_cache": APP.OFFLINE_FILE.exists()},
             "net": {**APP.net, "checking": APP.probe_lock.locked()}, "geo": APP.geo,
-            "job": {"state": APP.job_status(), "kind": APP.job_kind, "armed": bool(APP.armed),
+            "job": {**APP.download_queue_info(), "kind": APP.job_kind,
                     "started": APP.job_started, "result": APP.last_result, **snap},
             "settings": {**{k: st.get(k) for k in ("mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours",
                                                    "quiet_hours_on", "schedule_on", "schedule_time", "wait_for_server",
