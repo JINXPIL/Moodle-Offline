@@ -77,9 +77,10 @@ def open_file(path) -> bool:
     return _run(["termux-open", str(path)])
 
 
-def render_pdf_page(path: Path, number: int) -> tuple[bytes, int, int]:
+def render_pdf_page(path: Path, number: int, *, thumbnail=False) -> tuple[bytes, int, int]:
     """PNG страницы из системного Android PdfRenderer, без внешней читалки."""
-    reply = str(_call("renderPdfPage", str(path), max(1, min(number, 2**31 - 1)), default="") or "")
+    method = "renderPdfThumbnail" if thumbnail else "renderPdfPage"
+    reply = str(_call(method, str(path), max(1, min(number, 2**31 - 1)), default="") or "")
     if reply == "password":
         raise ValueError("PDF защищён паролем или недоступен для чтения")
     if reply == "empty":

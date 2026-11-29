@@ -79,6 +79,14 @@ public final class Bridge {
 
     /** Номер страницы, число страниц и PNG. Рендерим по одной странице в потоке локального сервера. */
     public static synchronized String renderPdfPage(String path, int requested) {
+        return renderPdf(path, requested, 2000);
+    }
+
+    public static synchronized String renderPdfThumbnail(String path, int requested) {
+        return renderPdf(path, requested, 220);
+    }
+
+    private static String renderPdf(String path, int requested, int maxSide) {
         ParcelFileDescriptor descriptor = null;
         try {
             descriptor = ParcelFileDescriptor.open(new File(path), ParcelFileDescriptor.MODE_READ_ONLY);
@@ -88,7 +96,7 @@ public final class Bridge {
                 if (total == 0) return "empty";
                 int number = Math.max(1, Math.min(requested, total));
                 try (PdfRenderer.Page page = renderer.openPage(number - 1)) {
-                    double scale = Math.min(2.5, 2000.0 / Math.max(page.getWidth(), page.getHeight()));
+                    double scale = Math.min(2.5, (double) maxSide / Math.max(page.getWidth(), page.getHeight()));
                     int width = Math.max(1, (int) Math.round(page.getWidth() * scale));
                     int height = Math.max(1, (int) Math.round(page.getHeight() * scale));
                     Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);

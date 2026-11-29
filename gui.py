@@ -3829,7 +3829,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Неверный номер страницы"})
         try:
             render = android.render_pdf_page if android.is_apk() else search.render_pdf_page
-            png, number, total = render(target, number)
+            png, number, total = render(target, number, thumbnail=q.get("thumb") == "1")
         except (search.Unreadable, ValueError) as e:
             return self._send(422, {"error": str(e)})
         return self._send(200, png, "image/png", {"X-PDF-Page": str(number), "X-PDF-Pages": str(total)})
@@ -3843,7 +3843,8 @@ class Handler(BaseHTTPRequestHandler):
             number = int(q.get("page", "1"))
         except ValueError:
             return self._send(400, {"error": "Неверный номер страницы"})
-        native = powerpoint_preview.render(target, number) if target.suffix.lower() in (".ppt", ".pptx") else None
+        native = (powerpoint_preview.render(target, number)
+                  if q.get("thumb") != "1" and target.suffix.lower() in (".ppt", ".pptx") else None)
         try:
             if native:
                 png, number, total = native
