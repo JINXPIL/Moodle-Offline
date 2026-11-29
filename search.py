@@ -708,7 +708,7 @@ def read_pdf(path, ctx: Ctx) -> list[tuple[str, str]]:
     return out
 
 
-def render_pdf_page(path: Path, number: int) -> tuple[bytes, int, int]:
+def render_pdf_page(path: Path, number: int, *, thumbnail=False) -> tuple[bytes, int, int]:
     """Одна страница PDF в PNG, её номер и число страниц. PDFium уже входит в сборки для ПК."""
     if pdfium is None:
         raise Unreadable("Встроенный просмотр PDF здесь недоступен. Нажмите «Открыть в программе».")
@@ -719,7 +719,7 @@ def render_pdf_page(path: Path, number: int) -> tuple[bytes, int, int]:
                 raise Unreadable("В PDF нет страниц")
             number = max(1, min(number, total))
             with closing(doc[number - 1]) as page:
-                scale = min(2.5, 2400 / max(page.get_size()))
+                scale = min(2.5, (220 if thumbnail else 2400) / max(page.get_size()))
                 with closing(page.render(scale=scale, rev_byteorder=True, limit_image_cache=True)) as bmp:
                     width, height = bmp.width, bmp.height
                     pixels = bytes(bmp.buffer)

@@ -368,6 +368,29 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
   #mPdfPrev,#mPdfNext,#mOfficePrev,#mOfficeNext{padding:0 8px}
 }
 #mPdfZoomValue{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+.preview-layout{display:flex;flex:1;min-height:0}
+.preview-document{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
+.preview-pages{width:160px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--surface-solid)}
+.preview-page-range{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px}
+.preview-page-range .btn{padding:0 8px}
+.preview-page-list{overflow:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;min-height:0;overscroll-behavior:contain}
+.preview-page-card{flex:none;display:grid;justify-items:center;gap:4px;width:120px;padding:5px;border-radius:8px;border:1px solid var(--line);background:var(--raised);color:var(--text);cursor:pointer}
+.preview-page-card:hover,.preview-page-card[aria-current="page"]{border-color:var(--accent)}
+.preview-page-card[aria-current="page"]{background:color-mix(in srgb,var(--accent) 16%,var(--surface-solid))}
+.preview-page-image{width:108px;height:116px;display:block;overflow:hidden;background:var(--bg)}
+.preview-page-image img{width:100%;height:100%;object-fit:contain}
+.preview-page-image iframe{display:block;width:648px;height:696px;transform:scale(.1666667);transform-origin:top left;pointer-events:none}
+.preview-pages.slides .preview-page-image{height:72px}
+.preview-pages.slides iframe{height:432px}
+@media (max-width:700px){
+  .preview-layout{flex-direction:column}
+  .preview-pages{width:100%;border-right:0;border-bottom:1px solid var(--line)}
+  .preview-page-list{flex-direction:row;align-items:flex-start;padding:6px}
+  .preview-page-card{width:88px}
+  .preview-page-image{width:76px;height:78px}
+  .preview-page-image iframe{transform:scale(.11728395)}
+  .preview-pages.slides .preview-page-image{height:52px}
+}
 .pdf-content{position:relative;flex:1;min-height:0;overflow:auto;text-align:center;background:var(--bg);padding:12px}
 .pdf-content img{display:block;width:min(100%,900px);height:auto;margin:0 auto;background:#fff;box-shadow:var(--shadow)}
 /* ползунок прокрутки для сенсорных экранов (скрипт «fastScroll»): системная полоска на телефоне только показывает место, а этот можно взять и потянуть */
@@ -1803,8 +1826,19 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         <button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button>
       </div>
       <div class="pdf-controls" role="group" aria-label="Масштаб PDF"><button class="btn" id="mPdfZoomOut" aria-label="Уменьшить масштаб">−</button><output id="mPdfZoomValue" aria-live="polite">100%</output><button class="btn" id="mPdfZoomIn" aria-label="Увеличить масштаб">+</button><button class="btn" id="mPdfFit">Вписать страницу</button></div>
+      <button class="btn hidden" id="mPdfThumbs" aria-expanded="false" aria-controls="mPagePanel">Миниатюры</button>
     </div>
-    <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
+    <div class="preview-layout" id="mPdfLayout">
+      <aside class="preview-pages hidden" id="mPagePanel" aria-label="Миниатюры">
+        <div class="preview-page-range hidden" id="mPageRange">
+          <button class="btn" id="mPageBack" aria-label="Предыдущая группа миниатюр">‹</button>
+          <span id="mPageRangeText"></span>
+          <button class="btn" id="mPageForward" aria-label="Следующая группа миниатюр">›</button>
+        </div>
+        <div class="preview-page-list" id="mPageList"></div>
+      </aside>
+      <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
+    </div>
   </div>
   <div id="mOffice" class="office-preview hidden">
     <div class="pdf-tools"><span id="mOfficeLayout">Упрощённый просмотр</span>
@@ -1816,8 +1850,11 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         </form>
         <button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button>
       </div>
+      <button class="btn hidden" id="mOfficeThumbs" aria-expanded="false" aria-controls="mPagePanel">Миниатюры</button>
     </div>
-    <p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe>
+    <div class="preview-layout" id="mOfficeBody">
+      <div class="preview-document"><p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe></div>
+    </div>
   </div>
 </div></div>
 <div class="modal hidden" id="rdModal"><div class="modal-box rd-box">
@@ -3224,6 +3261,132 @@ function showPreviewPosition(prefix, number, total){
   input.value = String(number);
   $(`#${prefix}Count`).textContent = `из ${total}`;
 }
+const PREVIEW_PAGE_GROUP = 40;
+const pagePanel = $("#mPagePanel"), pageList = $("#mPageList");
+let pagePanelState = null, thumbnailBatch = null, pageGroup = 0;
+function clearThumbnailBatch(){
+  if (!thumbnailBatch) return;
+  thumbnailBatch.observer?.disconnect();
+  thumbnailBatch.controller.abort();
+  thumbnailBatch.urls.forEach(url => URL.revokeObjectURL(url));
+  thumbnailBatch = null;
+  pageList.replaceChildren();
+}
+function closePagePanel(){
+  clearThumbnailBatch();
+  pagePanel.classList.add("hidden");
+  $("#mPdfThumbs").setAttribute("aria-expanded", "false");
+  $("#mOfficeThumbs").setAttribute("aria-expanded", "false");
+}
+function updatePagePanel(kind, page, total, unit){
+  const button = kind === "pdf" ? $("#mPdfThumbs") : $("#mOfficeThumbs");
+  button.classList.toggle("hidden", total <= 1);
+  pagePanelState = {kind, page, total, unit, path: mPath, button};
+  if (total <= 1) return closePagePanel();
+  if (pagePanel.classList.contains("hidden")) return;
+  const group = Math.floor((page - 1) / PREVIEW_PAGE_GROUP);
+  if (group !== pageGroup) renderPagePanel(group);
+  else highlightPreviewPage();
+}
+function highlightPreviewPage(){
+  pageList.querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
+  const button = pageList.querySelector(`[data-page="${pagePanelState.page}"]`);
+  if (button) {
+    button.setAttribute("aria-current", "page");
+    button.scrollIntoView({block: "nearest", inline: "nearest"});
+  }
+}
+async function loadThumbnails(batch){
+  if (batch.loading) return;
+  batch.loading = true;
+  const {signal} = batch.controller;
+  const {kind, path} = batch.state;
+  while (!signal.aborted && batch.pending.length) {
+    const card = batch.pending.shift();
+    const query = new URLSearchParams({path, page: card.dataset.page, thumb: "1"});
+    try {
+      const response = await fetch(`/api/${kind}/page?${query}`, {headers: {"X-Token": T}, signal});
+      if (!response.ok) continue;
+      const preview = card.firstElementChild;
+      if (kind === "pdf") {
+        const png = await response.blob();
+        if (signal.aborted) return;
+        const image = document.createElement("img");
+        image.alt = "";
+        image.src = URL.createObjectURL(png);
+        batch.urls.push(image.src);
+        preview.append(image);
+      } else {
+        const html = await response.text();
+        if (signal.aborted) return;
+        const frame = document.createElement("iframe");
+        frame.setAttribute("sandbox", "");
+        frame.setAttribute("aria-hidden", "true");
+        frame.tabIndex = -1;
+        frame.srcdoc = html;
+        preview.append(frame);
+      }
+    } catch (error) { /* Номер остаётся доступным, если миниатюра не загрузилась. */ }
+  }
+  batch.loading = false;
+}
+function renderPagePanel(group){
+  clearThumbnailBatch();
+  pageGroup = group;
+  const state = pagePanelState;
+  const batch = thumbnailBatch = {state, controller: new AbortController(), pending: [], urls: []};
+  const start = group * PREVIEW_PAGE_GROUP + 1, end = Math.min(start + PREVIEW_PAGE_GROUP - 1, state.total);
+  $("#mPageRange").classList.toggle("hidden", state.total <= PREVIEW_PAGE_GROUP);
+  $("#mPageRangeText").textContent = `${start}–${end}`;
+  $("#mPageBack").disabled = start === 1;
+  $("#mPageForward").disabled = end === state.total;
+  pagePanel.classList.toggle("slides", state.unit === "Слайд");
+  const elements = document.createDocumentFragment();
+  for (let page = start; page <= end; page++){
+    const button = document.createElement("button");
+    button.className = "preview-page-card";
+    button.dataset.page = page;
+    button.setAttribute("aria-label", `${state.unit} ${page}`);
+    button.innerHTML = `<span class="preview-page-image"></span><span>${page}</span>`;
+    elements.append(button);
+  }
+  pageList.append(elements);
+  pageList.scrollTo(0, 0);
+  if ("IntersectionObserver" in window) {
+    batch.observer = new IntersectionObserver(entries => {
+      if (batch.controller.signal.aborted) return;
+      for (const {isIntersecting, target} of entries) if (isIntersecting) {
+        batch.observer.unobserve(target);
+        batch.pending.push(target);
+      }
+      void loadThumbnails(batch);
+    }, {root: pageList, rootMargin: "100px"});
+    [...pageList.children].forEach(card => batch.observer.observe(card));
+  } else {
+    batch.pending.push(...pageList.children);
+    void loadThumbnails(batch);
+  }
+  if (state.page >= start && state.page <= end) highlightPreviewPage();
+}
+function togglePagePanel(){
+  if (!pagePanel.classList.contains("hidden")) return closePagePanel();
+  if (!pagePanelState) return;
+  const {kind, page, button} = pagePanelState;
+  $(kind === "pdf" ? "#mPdfLayout" : "#mOfficeBody").prepend(pagePanel);
+  pagePanel.classList.remove("hidden");
+  button.setAttribute("aria-expanded", "true");
+  renderPagePanel(Math.floor((page - 1) / PREVIEW_PAGE_GROUP));
+}
+$("#mPdfThumbs").onclick = $("#mOfficeThumbs").onclick = togglePagePanel;
+$("#mPageBack").onclick = () => renderPagePanel(pageGroup - 1);
+$("#mPageForward").onclick = () => renderPagePanel(pageGroup + 1);
+pageList.onclick = event => {
+  const card = event.target.closest("[data-page]");
+  if (!card || !pagePanelState) return;
+  const page = Number(card.dataset.page);
+  if (pagePanelState.kind === "pdf") loadPdfPage(page);
+  else loadOfficePage(page);
+};
 async function loadPdfPage(number){
   clearPdfPage();
   const request = pdfRequest = new AbortController();
@@ -3243,6 +3406,7 @@ async function loadPdfPage(number){
     if (request.signal.aborted) return;
     image.classList.remove("hidden"); status.classList.add("hidden");
     showPreviewPosition("mPdf", pdfPage, pdfTotal);
+    updatePagePanel("pdf", pdfPage, pdfTotal, "Страница");
     $("#mPdfTools").classList.remove("hidden");
     sizePdfImage(); $("#mPdfContent").scrollTop = 0;
   } catch (e) {
@@ -3281,6 +3445,7 @@ async function loadOfficePage(number){
     frame.srcdoc = html; frame.classList.remove("hidden"); status.classList.add("hidden");
     $("#mOfficeUnit").textContent = OFFICE_FORMATS[officeFormat(path)];
     showPreviewPosition("mOffice", officePage, officeTotal);
+    updatePagePanel("office", officePage, officeTotal, OFFICE_FORMATS[officeFormat(path)]);
     $("#mOfficeNavigation").classList.toggle("hidden", officeTotal <= 1);
   } catch (e) {
     if (!request.signal.aborted) status.textContent = (e.message && e.message !== "Failed to fetch") ? e.message : "Не удалось открыть документ";
@@ -3365,6 +3530,8 @@ $("#mLecturePdf").onclick = () => downloadLecture("pdf");
 $("#mLectureHtml").onclick = () => downloadLecture("html");
 async function preview(p, hash = ""){
   const id = ++lectureRevision;
+  closePagePanel(); pagePanelState = null;
+  $("#mPdfThumbs").classList.add("hidden"); $("#mOfficeThumbs").classList.add("hidden");
   clearPdfPage(); clearOfficePage(); setLecture(null); mPath = p; $("#mTitle").textContent = p.split("/").pop();
   const f = $("#mFrame"), pdf = /\.pdf$/i.test(p), office = Boolean(officeFormat(p));
   $("#mFrameView").classList.toggle("hidden", pdf || office); $("#mPdf").classList.toggle("hidden", !pdf);
@@ -3414,7 +3581,7 @@ $("#mFullscreen").onclick = async () => {
   updatePreviewFullscreen();
 };
 document.addEventListener("fullscreenchange", updatePreviewFullscreen);
-$("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
+$("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
   if (accountsDialog.open) { accountsDialog.close(); return true; }

@@ -75,6 +75,24 @@ class PreviewTests(unittest.TestCase):
         bridge.assert_called_once_with("renderPdfPage", str(Path(self.app.settings["out_dir"]) / self.pdf), 2, default="")
         self.assertEqual((code, headers["X-PDF-Page"], body), (200, "2", png))
 
+    def test_pdf_thumbnail_uses_requested_page_and_small_bitmap(self):
+        query = urlencode({"path": self.pdf, "page": 2, "thumb": 1})
+        code, headers, body = self.request("/api/pdf/page?" + query)
+        self.assertEqual((code, headers["X-PDF-Page"], headers["X-PDF-Pages"]), (200, "2", "2"))
+        self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertLessEqual(max(int.from_bytes(body[i:i + 4], "big") for i in (16, 20)), 221)
+
+    def test_android_pdf_thumbnail_uses_small_renderer(self):
+        import android
+
+        png = b"\x89PNG\r\n\x1a\n"
+        reply = "1:2:" + base64.b64encode(png).decode("ascii")
+        query = urlencode({"path": self.pdf, "page": 1, "thumb": 1})
+        with patch.object(android, "is_apk", return_value=True), patch.object(android, "_call", return_value=reply) as bridge:
+            code, _, body = self.request("/api/pdf/page?" + query)
+        bridge.assert_called_once_with("renderPdfThumbnail", str(Path(self.app.settings["out_dir"]) / self.pdf), 1, default="")
+        self.assertEqual((code, body), (200, png))
+
     def test_office_preview_displays_text_in_sandbox(self):
         url = "/api/office/page?" + urlencode({"path": "Конспект.docx"})
         code, headers, body = self.request(url)
