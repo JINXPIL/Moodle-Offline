@@ -156,6 +156,13 @@ class AccountsTest(unittest.TestCase):
         self.assertIsNone(self.registry.purging)
         self.assertTrue(gui.purge_account(first, second.account_id, plan["confirmation"])["ok"])
 
+    def test_purge_rejects_folder_containing_shared_program_data(self):
+        active = self.action("add")
+        gui.mo.Vault(self.registry.root).save_settings({"out_dir": str(self.root)})
+        plan = gui.account_action(active, "purge_preview", "default")
+        self.assertFalse(plan["ok"])
+        self.assertTrue(self.registry.path.is_file())
+
     def test_switch_invalidates_previous_windows_and_keeps_launcher(self):
         token = gui.APP.token
         self.enterContext(patch.object(gui, "LAUNCH_TOKEN", "test-launcher"))

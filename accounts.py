@@ -94,7 +94,7 @@ class Accounts:
         if self.overlaps(account, out):
             raise ValueError(f"Папка материалов используется другим аккаунтом: {out}")
         if account == self.LEGACY or not out.is_relative_to(profile):
-            if out == out.parent or out == root or out.is_relative_to(root / "accounts"):
+            if out == out.parent or root.is_relative_to(out) or out.is_relative_to(root / "accounts"):
                 raise ValueError(f"Выбрана общая папка программы: {out}")
             targets = self._external_targets(out) + targets
         for target in targets:
