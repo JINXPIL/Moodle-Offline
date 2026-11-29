@@ -34,6 +34,7 @@ class PreviewTests(unittest.TestCase):
         with ZipFile(out / "Конспект.docx", "w") as office:
             office.writestr("word/document.xml", '<w:document xmlns:w="urn:word"><w:body><w:p><w:r>'
                             '<w:t>&lt;script&gt;текст схемы&lt;/script&gt;</w:t></w:r></w:p></w:body></w:document>')
+        (out / "Слайды.pptx").write_bytes(b"fake file for renderer")
         (out / "index.html").write_text("<p>Лекция</p>", encoding="utf-8")
         (out / "slide.css").write_text("p { color: black; }", encoding="utf-8")
         (out / "slide.woff").write_bytes(b"wOFF")
@@ -83,6 +84,18 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn(b"<script>", body)
         self.assertIn("&lt;script&gt;текст схемы&lt;/script&gt;".encode(), body)
         self.assertEqual(self.request(url, headers={"X-Token": "invalid"})[0], 403)
+
+    def test_presentation_uses_powerpoint_export_when_available(self):
+        import powerpoint_preview
+
+        url = "/api/office/page?" + urlencode({"path": "Слайды.pptx", "page": 2})
+        with patch.object(powerpoint_preview, "render", return_value=(b"\x89PNG\r\n\x1a\n", 2, 3)):
+            code, headers, body = self.request(url)
+        self.assertEqual((code, headers["X-Preview-Layout"], headers["X-Preview-Page"], headers["X-Preview-Pages"]),
+                         (200, "powerpoint", "2", "3"))
+        self.assertIn(b'data:image/png;base64,', body)
+        with patch.object(powerpoint_preview, "render", return_value=None):
+            self.assertEqual(self.request(url)[0], 422)
 
     def test_styles_and_fonts_work_in_the_sandbox(self):
         base = "/f/" + quote(self.app.token) + "/"

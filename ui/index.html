@@ -326,6 +326,7 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 /* просмотр */
 .modal{position:fixed;inset:0;background:rgba(10,12,16,.45);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:50}
 .modal-box{width:min(1100px,94vw);height:min(860px,90vh);background:var(--surface-solid);border-radius:18px;border:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.modal.preview-full .modal-box,.modal:fullscreen .modal-box{width:100%;height:100%;max-width:none;border:0;border-radius:0}
 .modal-box header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .modal-box header b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-box iframe{flex:1;border:0;background:#fff}
@@ -333,7 +334,7 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 #mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
 .pdf-tools .pdf-controls{display:flex;align-items:center;gap:8px}
-#mPdfZoomReset{min-width:64px;font-variant-numeric:tabular-nums}
+#mPdfZoomValue{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 .pdf-content{position:relative;flex:1;min-height:0;overflow:auto;text-align:center;background:var(--bg);padding:12px}
 .pdf-content img{display:block;width:min(100%,900px);height:auto;margin:0 auto;background:#fff;box-shadow:var(--shadow)}
 /* ползунок прокрутки для сенсорных экранов (скрипт «fastScroll»): системная полоска на телефоне только показывает место, а этот можно взять и потянуть */
@@ -711,8 +712,8 @@ body.android .no-android{display:none!important}
   .modal-box,.rules-box{width:100vw;height:100dvh;max-width:none;border-radius:0;border:0}
   /* Шапка просмотра файла: на узком экране название и «закрыть» — в первой строке, кнопки действий — во второй и по ширине экрана (раньше «закрыть» уезжала за край) */
   #modal .modal-box header{flex-wrap:wrap;gap:8px;padding:8px 10px}
-  #modal .modal-box header b{order:1;flex:1 1 calc(100% - 52px);min-width:0}
-  #modal .modal-box header #mClose{order:2;flex:none}
+  #modal .modal-box header b{order:1;flex:1 1 0;min-width:0}
+  #modal .modal-box header #mClose,#modal .modal-box header #mFullscreen{order:2;flex:none}
   #modal .modal-box header #mOpen,#modal .modal-box header #mReveal{order:3;flex:1 1 calc(50% - 4px);min-width:0;white-space:normal;text-align:center;line-height:1.2;padding:8px 6px}
   .rules-body{padding:12px}
   .rules-foot{flex-wrap:wrap}
@@ -1713,16 +1714,16 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
           </div>
   </div>
 </div></div>
-<div class="modal hidden" id="modal"><div class="modal-box"><header><b id="mTitle"></b><button class="btn" id="mOpen">Открыть в программе</button><button class="btn" id="mReveal">Показать в папке</button><button class="icon-btn" id="mClose"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><iframe id="mFrame"></iframe>
+<div class="modal hidden" id="modal"><div class="modal-box"><header><b id="mTitle"></b><button class="btn" id="mOpen">Открыть в программе</button><button class="btn" id="mReveal">Показать в папке</button><button class="btn" id="mFullscreen" aria-pressed="false">На весь экран</button><button class="icon-btn" id="mClose" aria-label="Закрыть просмотр"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><iframe id="mFrame"></iframe>
   <div id="mPdf" class="pdf-preview hidden">
     <div id="mPdfTools" class="pdf-tools hidden">
       <div class="pdf-controls" role="group" aria-label="Страницы PDF"><button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button><span id="mPdfCount" aria-live="polite"></span><button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button></div>
-      <div class="pdf-controls" role="group" aria-label="Масштаб PDF"><button class="btn" id="mPdfZoomOut" aria-label="Уменьшить масштаб">−</button><button class="btn" id="mPdfZoomReset" title="Вернуть исходный масштаб">100%</button><button class="btn" id="mPdfZoomIn" aria-label="Увеличить масштаб">+</button></div>
+      <div class="pdf-controls" role="group" aria-label="Масштаб PDF"><button class="btn" id="mPdfZoomOut" aria-label="Уменьшить масштаб">−</button><output id="mPdfZoomValue" aria-live="polite">100%</output><button class="btn" id="mPdfZoomIn" aria-label="Увеличить масштаб">+</button><button class="btn" id="mPdfFit">Вписать страницу</button></div>
     </div>
     <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
   </div>
   <div id="mOffice" class="office-preview hidden">
-    <div class="pdf-tools"><span>Упрощённый просмотр</span><div id="mOfficeNavigation" class="pdf-controls hidden" role="group" aria-label="Страницы документа"><button class="btn" id="mOfficePrev" aria-label="Назад">‹</button><span id="mOfficeCount" aria-live="polite"></span><button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button></div></div>
+    <div class="pdf-tools"><span id="mOfficeLayout">Упрощённый просмотр</span><div id="mOfficeNavigation" class="pdf-controls hidden" role="group" aria-label="Страницы документа"><button class="btn" id="mOfficePrev" aria-label="Назад">‹</button><span id="mOfficeCount" aria-live="polite"></span><button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button></div></div>
     <p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe>
   </div>
 </div></div>
@@ -2963,24 +2964,32 @@ let pdfZoom = 100;
 let officePage = 1, officeTotal = 0, officeRequest = null;
 // Страницы и SVG из курсов остаются в песочнице. PDF отображаем отдельно, без браузерного плагина.
 const SANDBOXED = /\.(html?|xhtml|shtml|svgz?|xml|xsl|mht(ml)?)$/i;
+function sizePdfImage(){
+  const view = $("#mPdfContent"), image = $("#mPdfImage");
+  if (!image.naturalHeight || !view.clientWidth || !view.clientHeight) return;
+  const css = getComputedStyle(view);
+  const width = view.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const height = view.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+  const fit = Math.min(width, height * image.naturalWidth / image.naturalHeight);
+  image.style.width = `${Math.max(1, Math.floor(fit * pdfZoom / 100))}px`;
+}
+new ResizeObserver(sizePdfImage).observe($("#mPdfContent"));
 function setPdfZoom(percent){
   pdfZoom = Math.min(PDF_ZOOM_MAX, Math.max(PDF_ZOOM_MIN, percent));
   const view = $("#mPdfContent"), image = $("#mPdfImage");
   const centerX = view.clientWidth / 2, centerY = view.clientHeight / 2;
   const anchorX = image.offsetWidth ? (view.scrollLeft + centerX - image.offsetLeft) / image.offsetWidth : null;
   const anchorY = image.offsetHeight ? (view.scrollTop + centerY - image.offsetTop) / image.offsetHeight : null;
-  image.style.width = `min(${pdfZoom}%, ${9 * pdfZoom}px)`;
+  sizePdfImage();
   if (anchorX !== null) view.scrollLeft = image.offsetLeft + image.offsetWidth * anchorX - centerX;
   if (anchorY !== null) view.scrollTop = image.offsetTop + image.offsetHeight * anchorY - centerY;
-  const reset = $("#mPdfZoomReset");
-  reset.textContent = pdfZoom + "%";
-  reset.setAttribute("aria-label", `Масштаб ${pdfZoom}%. Вернуть 100%`);
+  $("#mPdfZoomValue").textContent = pdfZoom + "%";
   $("#mPdfZoomOut").disabled = pdfZoom === PDF_ZOOM_MIN;
   $("#mPdfZoomIn").disabled = pdfZoom === PDF_ZOOM_MAX;
 }
 $("#mPdfZoomOut").onclick = () => setPdfZoom(pdfZoom - PDF_ZOOM_STEP);
 $("#mPdfZoomIn").onclick = () => setPdfZoom(pdfZoom + PDF_ZOOM_STEP);
-$("#mPdfZoomReset").onclick = () => setPdfZoom(100);
+$("#mPdfFit").onclick = () => setPdfZoom(100);
 function clearPdfPage(){
   pdfRequest?.abort(); pdfRequest = null;
   if (pdfImageUrl) URL.revokeObjectURL(pdfImageUrl);
@@ -3005,9 +3014,9 @@ async function loadPdfPage(number){
     await image.decode();
     if (request.signal.aborted) return;
     image.classList.remove("hidden"); status.classList.add("hidden");
-    $("#mPdfContent").scrollTop = 0;
     $("#mPdfCount").textContent = `Страница ${pdfPage} из ${pdfTotal}`;
     $("#mPdfTools").classList.remove("hidden");
+    sizePdfImage(); $("#mPdfContent").scrollTop = 0;
   } catch (e) {
     if (request.signal.aborted) return;
     status.textContent = (e.message && e.message !== "Failed to fetch") ? e.message : "Не удалось открыть PDF";
@@ -3039,6 +3048,7 @@ async function loadOfficePage(number){
     if (request.signal.aborted) return;
     officePage = Number(response.headers.get("X-Preview-Page"));
     officeTotal = Number(response.headers.get("X-Preview-Pages"));
+    $("#mOfficeLayout").textContent = response.headers.get("X-Preview-Layout") === "powerpoint" ? "PowerPoint" : "Упрощённый просмотр";
     frame.srcdoc = html; frame.classList.remove("hidden"); status.classList.add("hidden");
     $("#mOfficeCount").textContent = `${OFFICE_FORMATS[officeFormat(path)]} ${officePage} из ${officeTotal}`;
     $("#mOfficeNavigation").classList.toggle("hidden", officeTotal <= 1);
@@ -3064,16 +3074,41 @@ function preview(p, hash = ""){
   }
   if (office) {
     f.src = "about:blank"; officePage = 1; officeTotal = 0;
+    $("#mOfficeLayout").textContent = "Предпросмотр документа";
     $("#mOfficeNavigation").classList.add("hidden");
     return loadOfficePage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
   }
   if (SANDBOXED.test(p)) f.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"); else f.removeAttribute("sandbox");
   f.src = fileUrl(p) + hash;
 }
-$("#mClose").onclick = () => { clearPdfPage(); clearOfficePage(); $("#modal").classList.add("hidden"); $("#mFrame").src = "about:blank"; };
+const previewModal = $("#modal");
+const previewIsFull = () => document.fullscreenElement === previewModal || previewModal.classList.contains("preview-full");
+function updatePreviewFullscreen(){
+  const full = previewIsFull(), button = $("#mFullscreen");
+  button.textContent = full ? "Выйти из полного экрана" : "На весь экран";
+  button.setAttribute("aria-pressed", String(full));
+}
+function leavePreviewFullscreen(){
+  previewModal.classList.remove("preview-full");
+  if (document.fullscreenElement === previewModal) document.exitFullscreen().catch(() => {});
+  updatePreviewFullscreen();
+}
+$("#mFullscreen").onclick = async () => {
+  if (previewIsFull()) return leavePreviewFullscreen();
+  try {
+    if (!ANDROID && previewModal.requestFullscreen) await previewModal.requestFullscreen();
+    else previewModal.classList.add("preview-full");
+  } catch (e) {
+    if (!previewModal.classList.contains("hidden")) previewModal.classList.add("preview-full");
+  }
+  updatePreviewFullscreen();
+};
+document.addEventListener("fullscreenchange", updatePreviewFullscreen);
+$("#mClose").onclick = () => { leavePreviewFullscreen(); clearPdfPage(); clearOfficePage(); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
+  if (open === previewModal && previewIsFull()) { leavePreviewFullscreen(); return true; }
   if (open) { const b = open.querySelector('[id$="Close"]') || open.querySelector('[id$="Cancel"]'); if (b) { b.click(); return true; } open.classList.add("hidden"); return true; }
   if (NARROW.matches && dockOpen()) { closeDock(); return true; }
   if ($("#scheduleView").classList.contains("side-open")) { schSide(false); return true; }
@@ -3082,7 +3117,11 @@ window.moBack = () => {
 };
 $("#mOpen").onclick = () => api("/api/open", {path: mPath, external: true});
 $("#mReveal").onclick = () => api("/api/open", {path: mPath, reveal: true});
-document.addEventListener("keydown", e => { if (e.key === "Escape") $("#mClose").click(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || previewModal.classList.contains("hidden")) return;
+  if (previewIsFull()) { e.preventDefault(); leavePreviewFullscreen(); }
+  else $("#mClose").click();
+});
 
 const STATE_TXT = {idle:["Ожидание",""], running:["Идёт загрузка","run"], paused:["Пауза","pause"], stopping:["Останавливаю…","pause"],
                    waiting_network:["Жду сервер","down"], waiting_window:["Тихие часы — жду","wait"]};

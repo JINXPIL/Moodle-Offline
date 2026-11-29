@@ -47,6 +47,7 @@ import iotapi
 import lk
 import oldver
 import office_preview
+import powerpoint_preview
 import mcp_server
 import qr
 import reader
@@ -3345,12 +3346,18 @@ class Handler(BaseHTTPRequestHandler):
             number = int(q.get("page", "1"))
         except ValueError:
             return self._send(400, {"error": "Неверный номер страницы"})
+        native = powerpoint_preview.render(target, number) if target.suffix.lower() in (".ppt", ".pptx") else None
         try:
-            page, number, total = office_preview.render(target, number)
+            if native:
+                png, number, total = native
+                page = office_preview.native_slide(png)
+            else:
+                page, number, total = office_preview.render(target, number)
         except (ValueError, OSError) as e:
             return self._send(422, {"error": str(e)})
         return self._send(200, page, "text/html; charset=utf-8", {
             "X-Preview-Page": str(number), "X-Preview-Pages": str(total),
+            "X-Preview-Layout": "powerpoint" if native else "simple",
             "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
         })
 
