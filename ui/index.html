@@ -1898,19 +1898,26 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         <label><span class="sw-t"><input type="checkbox" id="wtCDown"><span></span></span><span>Сообщить, что Moodle не отвечает</span></label>
         <label><span class="sw-t"><input type="checkbox" id="wtCUp"><span></span></span><span>Сообщить, что Moodle снова работает</span></label></div>
       <p class="hint" id="wtCNote">Сообщения приходят туда же, куда и «Что нового» (окно на компьютере, Telegram, webhook — каналы настраиваются в «Что нового»).</p></div>
-    <div class="rsec" id="wtAutoSec"><h4>Автообновление файлов</h4>
-      <label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Рубильник: докачивать само по таймеру<small>программа сверит файлы на диске: что есть — не трогает, чего не хватает — докачает; если ничего не скачано — скачает всё выбранное</small></span><span class="sw-t"><input type="checkbox" id="wtAOn"><span></span></span></label>
+    <div class="rsec" id="wtAutoSec"><h4>Автоматическая загрузка и синхронизация</h4>
+      <label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Скачивать и обновлять автоматически<small>Скачивает курсы при первом запуске, затем докачивает новое и недостающее и обновляет выбранные разделы.</small></span><span class="sw-t"><input type="checkbox" id="wtAOn"><span></span></span></label>
       <div id="wtABody">
       <div class="path" style="margin-top:10px"><select class="txt" id="wtAEvery" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">как часто обновлять</span></div>
       <div class="path" style="margin-top:8px"><select class="txt" id="wtARetry" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">через сколько повторить, если не получилось (Moodle лежал, вход слетел)</span></div>
-      <h4 style="margin-top:14px">Что обновлять</h4>
+      <h4 style="margin-top:14px">Разделы</h4>
+      <div class="modgrid" id="wtASections"></div>
+      <p class="hint">«Что нового» пополняется по итогам синхронизации. Заметки хранятся на устройстве.</p>
+      <div id="wtACourseOptions">
+      <h4 style="margin-top:14px">Какие курсы скачивать</h4>
       <div class="modgrid" id="wtAScope"></div>
       <div id="wtACourses" class="modgrid" style="margin-top:8px"></div>
       <label class="row" id="wtAPastRow" style="border:0;padding:0;margin-top:8px;cursor:pointer"><span class="lbl">Брать и прошедшие курсы<small>без этого «все курсы» — только текущие и не скрытые</small></span><span class="sw-t"><input type="checkbox" id="wtAPast"><span></span></span></label>
+      <label class="row" id="wtAHiddenRow" style="border:0;padding:0;margin-top:8px;cursor:pointer"><span class="lbl">Брать и скрытые курсы</span><span class="sw-t"><input type="checkbox" id="wtAHidden"><span></span></span></label>
+      </div>
       <h4 style="margin-top:14px">Когда можно обновлять</h4>
       <div id="wtAWin"></div>
+      <label class="row" style="border:0;padding:0;margin-top:10px;cursor:pointer"><span class="lbl">Уведомлять о начале автообновления</span><span class="sw-t"><input type="checkbox" id="wtANotify"><span></span></span></label>
       <p class="hint only-android">На телефоне пароль не хранится: автообновление работает, пока жива сохранённая сессия Moodle. Когда она истечёт, программа напишет «нужен вход» — откройте окно и войдите.</p>
-      <p class="hint">Загрузка идёт тем же бережным способом, что и обычная: по одному файлу, с паузами. Первое обновление начнётся сразу после сохранения (если сейчас разрешённое время), дальше — по таймеру. Чтобы оно шло и при закрытом окне, см. «Работать без окна» ниже.</p></div></div>
+      <p class="hint">При выборе «Каждый день» проверка запускается один раз за день, когда программа работает и наступило разрешённое время. Первое скачивание нескольких курсов может занять долгое время.</p></div></div>
     <div class="rsec"><h4>Проверить, чего не хватает</h4>
       <div class="path" style="flex-wrap:wrap"><button class="btn" id="wtAudit">Проверить диск (ничего не качает)</button><button class="btn" id="wtRun">Обновить сейчас</button></div>
       <div id="wtAuditOut" class="hint" style="margin-top:8px"></div></div>
@@ -3300,7 +3307,8 @@ function renderJob(j){
   let [txt, cls] = STATE_TXT[j.state] || [j.state, ""];
   if (j.state === "idle" && j.armed) [txt, cls] = ["Жду, когда сервер поднимется", "wait"];
   else if (j.state === "idle" && j.result) [txt, cls] = [j.result.ok ? "Готово" : (j.result.aborted === "stopped" ? "Остановлено" : "Прервано"), j.result.ok ? "done" : "down"];
-  $("#jobState").textContent = txt; $("#jobState").className = "state " + cls;
+  $("#jobState").textContent = j.state === "running" && j.auto_section ? "Автообновление · " + j.auto_section : txt;
+  $("#jobState").className = "state " + cls;
   const c = j.counts || {};
   $("#counts").textContent = (c.new || c.skipped || c.failed) ? `новых ${c.new} · ${hsize(c.bytes)} · уже было ${c.skipped}` + (c.failed ? ` · ошибок ${c.failed}` : "") : "";
   renderDownloadQueue(j);
@@ -3353,6 +3361,8 @@ function renderJob(j){
   }
   if (fin) { if (j.result) toast(j.result.text, j.result.ok ? "ok" : "bad"); loadCourses();
     if (view === "schedule") loadSchedule(); if (CV) openCourse(CV.c.id);
+    if (j.result?.kind === "auto_sections" && view === "electives") loadElectives();
+    if (j.result?.kind === "auto_sections" && view === "grades") loadGrades();
     if (j.result && j.result.kind === "transfer") { if (!$("#trModal").classList.contains("hidden")) trLoad(); loadSchedule(); } }
   lastJob = j.state; updateSelInfo();
 }
@@ -4663,7 +4673,9 @@ function wtWinRead(p){
 function wtSync(){
   const on = $("#wtAOn").checked, sc = ($("#wtAScope input:checked") || {}).value || "all";
   $("#wtABody").classList.toggle("hidden", !on);
+  $("#wtACourseOptions").classList.toggle("hidden", !$("#wtASections [value=courses]")?.checked);
   $("#wtACourses").classList.toggle("hidden", sc !== "selected"); $("#wtAPastRow").classList.toggle("hidden", sc !== "all");
+  $("#wtAHiddenRow").classList.toggle("hidden", sc !== "all");
 }
 async function loadWatchInfo(){
   try { WT = await api("/api/watch"); } catch (e) { return; }
@@ -4679,7 +4691,9 @@ async function openWatch(){
   wtOpts($("#wtCAfter"), [1, 2, 3, 5], c.down_after, n => n === 1 ? "после 1 неудачи" : "после " + n + " неудач");
   $("#wtCWin").innerHTML = wtWinHtml("wtC", c.window, WT.days); wtWinBind("wtC");
   $("#wtAOn").checked = a.enabled;
-  wtOpts($("#wtAEvery"), WT.every, a.every, n => "раз в " + WMIN(n));
+  $("#wtANotify").checked = a.notify_start;
+  $("#wtASections").innerHTML = Object.entries(WT.sections || {}).map(([key, title]) => `<label><span class="sw-t"><input type="checkbox" value="${esc(key)}" ${a.sections.includes(key) ? "checked" : ""}><span></span></span><span>${esc(title)}</span></label>`).join("");
+  wtOpts($("#wtAEvery"), WT.every, a.every, n => n === 1440 ? "Каждый день" : "раз в " + WMIN(n));
   wtOpts($("#wtARetry"), [5, 10, 15, 30, 60, 120, 360], a.retry, n => "через " + WMIN(n));
   $("#wtAScope").innerHTML = Object.entries(WT.scopes).map(([k, v]) => `<label><span class="sw-t"><input type="radio" name="wtScope" value="${k}" ${a.scope === k ? "checked" : ""}><span></span></span><span>${esc(v)}<small class="hint" style="margin:0"> ${{all: "все не скрытые курсы", selected: "отметьте ниже", existing: "курсы, из которых уже что-то скачано"}[k] || ""}</small></span></label>`).join("");
   const list = courses.filter(x => !x.hidden), known = new Set(list.map(x => x.id));
@@ -4687,8 +4701,9 @@ async function openWatch(){
     + a.courses.filter(id => !known.has(id)).map(id => `<label><span class="sw-t"><input type="checkbox" data-wc="${id}" checked><span></span></span><span>курс №${id} <small class="hint" style="margin:0">нет в списке</small></span></label>`).join("");
   if (!$("#wtACourses").innerHTML) $("#wtACourses").innerHTML = '<span class="hint">Список курсов появится после входа в Moodle.</span>';
   $("#wtAPast").checked = a.include_past;
+  $("#wtAHidden").checked = a.include_hidden;
   $("#wtAWin").innerHTML = wtWinHtml("wtA", a.window, WT.days); wtWinBind("wtA");
-  $$("#wtAScope input").forEach(i => i.onchange = wtSync); $("#wtAOn").onchange = wtSync; wtSync();
+  $$("#wtAScope input,#wtASections input").forEach(i => i.onchange = wtSync); $("#wtAOn").onchange = wtSync; wtSync();
   const as = WT.autostart, wk = ANDROID ? `<label class="row" style="border:0;padding:0;margin-top:10px;cursor:pointer"><span class="lbl">Не давать телефону засыпать<small>проверки и автообновление идут и с выключенным экраном, но батарея садится быстрее</small></span><span class="sw-t"><input type="checkbox" id="wtWake" ${(S && S.settings.android_wakelock) ? "checked" : ""}><span></span></span></label>` : "";
   const AIw = (S && S.android_info) || {};
   const bat = IS_APK() ? `<div class="row" style="border:0;padding:0;margin-top:10px"><span class="lbl">Не ограничивать работу в фоне<small>${AIw.battery_ok ? "разрешено: Android не усыпляет программу ночью" : "без этого Android может усыпить программу, когда экран выключен, и проверки встанут"}</small></span>${AIw.battery_ok ? "" : '<button class="btn" id="wtBat">Разрешить</button>'}</div>` : "";
@@ -4715,11 +4730,14 @@ function wtCollect(){
   return {check: {enabled: $("#wtCOn").checked, interval: +$("#wtCInt").value, window: wtWinRead("wtC"), notify_down: $("#wtCDown").checked,
                   notify_up: $("#wtCUp").checked, down_after: +$("#wtCAfter").value},
           auto: {enabled: $("#wtAOn").checked, every: +$("#wtAEvery").value, retry: +$("#wtARetry").value, scope: sc,
-                 courses: $$("#wtACourses [data-wc]").filter(i => i.checked).map(i => +i.dataset.wc), include_past: $("#wtAPast").checked, window: wtWinRead("wtA")}};
+                 sections: $$("#wtASections input:checked").map(i => i.value), notify_start: $("#wtANotify").checked,
+                 courses: $$("#wtACourses [data-wc]").filter(i => i.checked).map(i => +i.dataset.wc), include_past: $("#wtAPast").checked,
+                 include_hidden: $("#wtAHidden").checked, window: wtWinRead("wtA")}};
 }
 async function wtSave(quiet){
   const cfg = wtCollect();
-  if (cfg.auto.enabled && cfg.auto.scope === "selected" && !cfg.auto.courses.length) { $("#wtMsg").textContent = "Выберите хотя бы один курс (или другой вариант «Что обновлять»)"; return false; }
+  if (cfg.auto.enabled && !cfg.auto.sections.length) { $("#wtMsg").textContent = "Выберите хотя бы один раздел."; return false; }
+  if (cfg.auto.enabled && cfg.auto.sections.includes("courses") && cfg.auto.scope === "selected" && !cfg.auto.courses.length) { $("#wtMsg").textContent = "Выберите хотя бы один курс или другой вариант загрузки."; return false; }
   const r = await api("/api/watch/settings", {cfg});
   if (!r.ok) { $("#wtMsg").textContent = r.error || "Не сохранилось"; return false; }
   WT = r; WCHK = {interval: r.cfg.check.interval}; await loadWatchInfo();

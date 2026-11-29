@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,12 +18,15 @@ from pathlib import Path
 import news
 
 WATCH_FILE = "watch.json"          # состояние таймера (в папке данных): когда проверяли, когда обновляли
+STATE_LOCK = threading.Lock()
 LOCK_FILE = "watch.lock"           # кто сейчас ведёт таймер (окно или консольное слежение)
 LOCK_STALE = 180                   # замок без обновления дольше этого (сек) считается брошенным
 
 INTERVALS = (30, 60, 120, 300, 600, 900, 1800, 3600, 10800)           # как часто проверять, сек (быстрее 30 с — нельзя)
 EVERY = (30, 60, 120, 180, 360, 720, 1440, 2880)                      # как часто автообновлять, мин
 SCOPES = {"all": "Все курсы", "selected": "Выбранные курсы", "existing": "Только уже скачанные"}
+SECTIONS = {"courses": "Курсы", "calendar": "Календарь", "schedule": "Расписание",
+            "electives": "Элективы", "grades": "Успеваемость", "search": "Поиск"}
 DAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
 MIN_INTERVAL, MAX_INTERVAL = 30, 86400
@@ -45,12 +49,15 @@ DEFAULTS = {
     },
     "auto": {
         "enabled": False,           # «рубильник»: докачивать недостающее само
-        "every": 360,               # как часто, мин
+        "every": 1440,              # как часто, мин
         "retry": 30,                # через сколько повторить, если не вышло, мин
         "scope": "all",             # all — все курсы, selected — выбранные, existing — только уже скачанные
         "courses": [],              # id выбранных курсов (для scope=selected)
         "include_past": False,      # для scope=all: брать и прошедшие курсы
+        "include_hidden": False,
         "window": _win(),           # в какие дни и часы запускать
+        "sections": list(SECTIONS),
+        "notify_start": False,
     },
 }
 
@@ -120,14 +127,21 @@ def normalize(raw) -> dict:
             seen.add(i)
             ids.append(i)
     scope = a.get("scope") if a.get("scope") in SCOPES else d["auto"]["scope"]
+    configured = a.get("sections")
+    sections = ([k for k in SECTIONS if k in configured] if isinstance(configured, list)
+                else ["courses"] if a.get("enabled") else list(SECTIONS))
     auto = {
         "enabled": _bool(a.get("enabled"), d["auto"]["enabled"]),
-        "every": _clamp(a.get("every"), MIN_EVERY, MAX_EVERY, d["auto"]["every"]),
+        "every": _clamp(a.get("every"), MIN_EVERY, MAX_EVERY,
+                        360 if configured is None and a.get("enabled") else d["auto"]["every"]),
         "retry": _clamp(a.get("retry"), MIN_RETRY, MAX_RETRY, d["auto"]["retry"]),
         "scope": scope,
         "courses": ids,
         "include_past": _bool(a.get("include_past"), d["auto"]["include_past"]),
+        "include_hidden": bool(a.get("include_hidden")),
         "window": norm_window(a.get("window")),
+        "sections": sections,
+        "notify_start": bool(a.get("notify_start")),
     }
     return {"check": check, "auto": auto}
 
@@ -251,6 +265,8 @@ def auto_due(cfg: dict, st: dict, now: datetime, *, moodle_ok: bool | None, busy
     """→ (пора ли запускать, почему нет). `cfg` — normalize(...)['auto'], `st` — watch.json['auto']."""
     if not cfg["enabled"]:
         return False, "выключено"
+    if not cfg.get("sections", ["courses"]):
+        return False, "не выбраны разделы"
     if busy:
         return False, "идёт другая работа"
     if not can_login:
@@ -264,7 +280,13 @@ def auto_due(cfg: dict, st: dict, now: datetime, *, moodle_ok: bool | None, busy
     last = float(st.get("last_attempt") or 0)
     if not last:
         return True, "первый запуск"
-    period = (cfg["retry"] if st.get("last_failed") else cfg["every"]) * 60
+    retry = st.get("last_failed") or st.get("running")
+    if cfg["every"] == 1440 and not retry:
+        tomorrow = datetime.fromtimestamp(st.get("last_end") or last).date() + timedelta(days=1)
+        if now.date() >= tomorrow:
+            return True, "первое обновление за день"
+        return False, "сегодня уже обновлялось"
+    period = (cfg["retry"] if retry else cfg["every"]) * 60
     if t - last >= period:
         return True, "по таймеру"
     return False, f"ещё рано (следующий запуск около {datetime.fromtimestamp(last + period):%H:%M})"
@@ -275,7 +297,10 @@ def next_auto(cfg: dict, st: dict, now: datetime) -> datetime | None:
     if not cfg["enabled"]:
         return None
     last = float(st.get("last_attempt") or 0)
-    when = now if not last else datetime.fromtimestamp(last + (cfg["retry"] if st.get("last_failed") else cfg["every"]) * 60)
+    retry = st.get("last_failed") or st.get("running")
+    when = now if not last else datetime.fromtimestamp(last + (cfg["retry"] if retry else cfg["every"]) * 60)
+    if last and cfg["every"] == 1440 and not retry:
+        when = datetime.fromtimestamp(st.get("last_end") or last).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     when = max(when, now)
     return next_open(cfg["window"], when)
 
@@ -312,28 +337,35 @@ def save_state(data_dir: Path, st: dict):
 
 
 def record_check(data_dir: Path, status: str, now: float):
-    st = load_state(data_dir)
-    c = st["check"]
-    if c.get("status") != status:
-        c["since"] = now
-    c.update(status=status, last=now)
-    save_state(data_dir, st)
+    with STATE_LOCK:
+        st = load_state(data_dir)
+        c = st["check"]
+        if c.get("status") != status:
+            c["since"] = now
+        c.update(status=status, last=now)
+        save_state(data_dir, st)
 
 
-def record_attempt(data_dir: Path, now: float):
-    st = load_state(data_dir)
-    st["auto"].update(last_attempt=now, last_failed=False, running=True)
-    save_state(data_dir, st)
+def record_attempt(data_dir: Path, now: float, *, sections=None, cycle_started=None):
+    with STATE_LOCK:
+        st = load_state(data_dir)
+        st["auto"].update(last_attempt=now, last_failed=False, running=True)
+        if sections is not None:
+            st["auto"].update(pending_sections=sections, cycle_started=cycle_started or now)
+        save_state(data_dir, st)
 
 
-def record_result(data_dir: Path, ok: bool, text: str, now: float):
-    st = load_state(data_dir)
-    a = st["auto"]
-    a.update(last_failed=not ok, running=False, last_text=text, last_end=now)
-    if ok:
-        a["last_ok"] = now
-    a["runs"] = int(a.get("runs") or 0) + 1
-    save_state(data_dir, st)
+def record_result(data_dir: Path, ok: bool, text: str, now: float, *, pending_sections=None):
+    with STATE_LOCK:
+        st = load_state(data_dir)
+        a = st["auto"]
+        if pending_sections is not None:
+            a["pending_sections"] = pending_sections
+        a.update(last_failed=not ok, running=False, last_text=text, last_end=now)
+        if ok:
+            a["last_ok"] = now
+        a["runs"] = int(a.get("runs") or 0) + 1
+        save_state(data_dir, st)
 
 
 # ── замок: кто ведёт таймер ─────────────────────────────────────────────────

@@ -3893,7 +3893,7 @@ def pick_course_ids(acfg: dict, courses: list, state_courses: dict) -> list[int]
         return list(acfg["courses"])
     if acfg["scope"] == "existing":
         return [int(k) for k in state_courses if str(k).isdigit()]
-    return [c.id for c in courses if not c.hidden and (acfg["include_past"] or not c.past)]
+    return [c.id for c in courses if (acfg.get("include_hidden") or not c.hidden) and (acfg["include_past"] or not c.past)]
 
 
 def prepare_auto_update(out: Path, ids: list[int], mode: int, rep: Reporter) -> dict:
@@ -4000,6 +4000,17 @@ def update_tick(settings: dict, vault: "Vault", rep: Reporter, toast_on: bool = 
 def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
     """--watch: слежение без окна. По настройкам раз в N секунд проверяет Moodle (упал / ожил → уведомление),
     а рубильником «автообновление» по таймеру докачивает недостающее. Остановка — Ctrl+C."""
+    if not args.watch_max:
+        from accounts import Accounts
+
+        profiles = Accounts(vault.dir, DEFAULT_OUT)
+        active = profiles.data["active"]
+        active_settings = Vault(profiles.directory(active)).load_settings()
+        auto = watch.normalize(active_settings.get("watch"))["auto"]
+        if active != Accounts.LEGACY or (auto["enabled"] and auto["sections"] != ["courses"]):
+            import gui
+
+            return gui.gui_main(no_window=True, keep_running=True, background_watch=True, quiet_auto=args.no_notify)
     lock = watch.Lock(DATA_DIR, "консоль")
     if not lock.acquire():
         h = lock.holder() or {}
@@ -4029,6 +4040,11 @@ def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
         while True:
             settings = {**vault.load_settings(), "base_url": base}           # настройки из окна подхватываются на лету
             cfg = watch.normalize(settings.get("watch"))
+            if not args.watch_max and cfg["auto"]["enabled"] and cfg["auto"]["sections"] != ["courses"]:
+                import gui
+
+                lock.release()
+                return gui.gui_main(no_window=True, keep_running=True, background_watch=True, quiet_auto=args.no_notify)
             now = datetime.now()
             tracker.down_after = cfg["check"]["down_after"]
             out = Path(args.out or settings.get("out_dir") or DEFAULT_OUT)
@@ -4056,6 +4072,8 @@ def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
             due, why = watch.auto_due(acfg, wstate["auto"], now, moodle_ok=ok_now, busy=False, can_login=can_login)
             if due:
                 rep.log(f"Автообновление: запускаю ({why}).")
+                if acfg["notify_start"] and not args.no_notify:
+                    notify(APP_NAME, "Автообновление началось.")
                 watch.record_attempt(DATA_DIR, time.time())
                 try:
                     if not (args.no_geo_check or settings.get("no_geo_check") or args.ignore_geo):
