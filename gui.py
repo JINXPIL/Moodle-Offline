@@ -12,6 +12,7 @@ Moodle Offline — графический интерфейс.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import mimetypes
 import os
@@ -511,7 +512,8 @@ class App:
                     self.last_poll = now2
                 self._tick_at = now2
                 with self.lock:
-                    if not self.keep_running and self.window_gone(now2) and self.job_state == "idle" and not self.armed:
+                    purging = self.accounts and self.accounts.purging is not None
+                    if not self.keep_running and self.window_gone(now2) and self.job_state == "idle" and not self.armed and not purging:
                         self.shutdown.set()
                         break
                 if (self.login_state == "offline" and self.net["status"] in ("ok", "slow") and self.vault.load_secret()
@@ -3352,10 +3354,14 @@ def start_account_workers(app, restart=False):
 
 def account_action(app, action, account):
     global APP
+    if action == "purge_preview":
+        return inspect_account_deletion(app, account)
     with ACCOUNT_LOCK:
         if APP is not app or app.shutdown.is_set():
             return {"ok": False, "error": "Аккаунт уже изменился. Обновите окно."}
         registry = app.accounts
+        if registry.purging is not None:
+            return {"ok": False, "error": "Дождитесь удаления данных аккаунта."}
         ids = list(registry.data["ids"])
         active = app.account_id
         if action not in ("add", "switch", "remove") or (action != "add" and account not in ids):
@@ -3372,6 +3378,43 @@ def account_action(app, action, account):
                 return change_account(app, registry, ids, active, action, account)
         finally:
             app.auth_lock.release()
+
+
+def inspect_account_deletion(app, account):
+    registry = app.accounts
+    if APP is not app or not registry or account not in registry.data["ids"] or account == app.account_id:
+        return {"ok": False, "error": "Переключитесь на другой аккаунт перед удалением данных."}
+    try:
+        targets, out = registry.deletion_targets(account)
+    except (ValueError, OSError, RuntimeError) as e:
+        return {"ok": False, "error": str(e)}
+    paths = [str(path) for path in targets]
+    digest = hashlib.sha256(json.dumps([account, str(out), *paths]).encode()).hexdigest()
+    return {"ok": True, "paths": paths, "confirmation": digest}
+
+
+def purge_account(app, account, confirmation):
+    with ACCOUNT_LOCK:
+        if not app.accounts or app.accounts.purging is not None:
+            return {"ok": False, "error": "Дождитесь удаления данных аккаунта."}
+        preview = inspect_account_deletion(app, account)
+        if not preview["ok"]:
+            return preview
+        if not isinstance(confirmation, str) or confirmation != preview["confirmation"]:
+            return {"ok": False, "error": "Список данных изменился. Откройте подтверждение заново."}
+        registry = app.accounts
+        registry.purging = account
+    try:
+        registry.delete_targets([Path(p) for p in preview["paths"]])
+        with ACCOUNT_LOCK:
+            ids = [i for i in registry.data["ids"] if i != account]
+            registry.save(app.account_id, ids)
+        return {"ok": True}
+    except (ValueError, OSError, RuntimeError) as e:
+        return {"ok": False, "error": f"Удаление не завершено. Закройте открытые файлы и повторите. {e}"}
+    finally:
+        with ACCOUNT_LOCK:
+            registry.purging = None
 
 
 def change_account(app, registry, ids, active, action, account):
@@ -3784,6 +3827,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.app.schedule_import(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("name", "")))
         b = self._body()
         if p == "/api/accounts":
+            if b.get("action") == "purge":
+                return self._send(200, purge_account(self.app, b.get("id"), b.get("confirmation")))
             return self._send(200, account_action(self.app, b.get("action"), b.get("id")))
         if p == "/api/calendar/page":
             return self._send(200, self.app.cal_page())

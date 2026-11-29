@@ -67,6 +67,7 @@ svg{flex:none}
 .account-name{flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
 .account-name small{display:block;color:var(--muted)}
 .account-actions{flex-wrap:wrap;margin-top:12px}
+.account-delete-paths{max-height:35vh;overflow:auto;padding-left:24px;overflow-wrap:anywhere}
 .pop{position:absolute;top:50px;right:60px;z-index:30;background:var(--surface-solid);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;width:260px}
 .pop h4{margin:0 0 10px;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
 .seg{display:flex;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
@@ -1671,7 +1672,16 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 <dialog id="accountsDialog" aria-labelledby="accountsTitle">
   <div class="account-head"><h2 id="accountsTitle">Аккаунты Moodle</h2><button class="btn" id="accountsClose">Закрыть</button></div>
   <div id="accountsList"></div>
-  <div class="account-actions"><button class="btn primary" id="accountAdd">Добавить аккаунт</button></div>
+  <div class="account-actions" id="accountTools"><button class="btn primary" id="accountAdd">Добавить аккаунт</button></div>
+  <section class="hidden" id="accountDelete">
+    <h3 id="accountDeleteTitle"></h3>
+    <p>Эти данные будут удалены с устройства без возможности восстановления через программу. Аккаунт на сайте Moodle сохранится.</p>
+    <ul class="account-delete-paths" id="accountDeletePaths"></ul>
+    <div class="account-actions">
+      <button class="btn" id="accountDeleteCancel">Отмена</button>
+      <button class="btn danger" id="accountDeleteConfirm">Удалить с данными</button>
+    </div>
+  </section>
   <p class="err hidden" id="accountsError" role="alert"></p>
 </dialog>
 <div class="modal hidden" id="setModal"><div class="modal-box rules-box setbox">
@@ -2249,6 +2259,7 @@ $("#logoutBtn").onclick = async () => {
   location.reload();
 };
 const accountsDialog = $("#accountsDialog");
+let accountDeletion = null, accountsBusy = false;
 function accountError(message){
   $("#accountsError").textContent = message;
   $("#accountsError").classList.toggle("hidden", !message);
@@ -2259,29 +2270,57 @@ async function loadAccounts(){
   $("#accountsList").innerHTML = r.accounts.map(a => `<div class="account-row" data-account="${esc(a.id)}">
     <div class="account-name"><b>${esc(a.name || a.username || "Аккаунт без входа")}</b><small>${esc(a.username && a.name ? a.username + " · " : "")}${esc(a.url)}</small></div>
     ${a.id === r.active ? '<span class="state">Текущий</span>' : '<button class="btn" data-action="switch">Переключиться</button>'}
-    <button class="btn danger" data-action="remove">Удалить</button></div>`).join("");
+    <button class="btn" data-action="remove">Удалить аккаунт</button>
+    ${a.id === r.active ? "" : '<button class="btn danger" data-action="purge_preview">Удалить с данными</button>'}</div>`).join("");
 }
-async function accountAction(action, id){
+function showAccountDeletion(plan, name = ""){
+  accountDeletion = plan;
+  $("#accountsList").classList.toggle("hidden", !!plan);
+  $("#accountTools").classList.toggle("hidden", !!plan);
+  $("#accountDelete").classList.toggle("hidden", !plan);
+  if (!plan) return;
+  $("#accountDeleteTitle").textContent = `Удалить данные аккаунта «${name}»?`;
+  $("#accountDeletePaths").innerHTML = plan.paths.length
+    ? plan.paths.map(path => `<li>${esc(path)}</li>`).join("")
+    : "<li>На устройстве нет сохранённых файлов этого аккаунта.</li>";
+}
+async function accountAction(action, id, name = ""){
+  if (accountsBusy) return;
+  accountsBusy = true;
   accountError("");
   const buttons = $$("#accountsDialog button");
   buttons.forEach(b => b.disabled = true);
-  const r = await api("/api/accounts", {action, id}).catch(() => ({ok: false}));
+  if (action === "purge") $("#accountDeleteConfirm").textContent = "Удаляю данные…";
+  const r = await api("/api/accounts", {action, id, confirmation: accountDeletion?.confirmation}).catch(() => ({ok: false}));
   if (r.token) return location.replace("/?t=" + encodeURIComponent(r.token));
-  if (r.ok) await loadAccounts();
-  else accountError(r.error || "Не удалось изменить аккаунт.");
+  if (r.ok && action === "purge_preview") showAccountDeletion({...r, id}, name);
+  else {
+    showAccountDeletion(null);
+    if (r.ok) {
+      await loadAccounts();
+      if (action === "purge") toast("Аккаунт и его данные удалены с устройства.", "ok");
+    } else accountError(r.error || "Не удалось изменить аккаунт.");
+  }
   buttons.forEach(b => b.disabled = false);
+  if (accountDeletion) $("#accountDeleteCancel").focus();
+  $("#accountDeleteConfirm").textContent = "Удалить с данными";
+  accountsBusy = false;
 }
 $("#accountsBtn").onclick = $("#accountsLogin").onclick = () => {
-  accountError(""); accountsDialog.showModal(); loadAccounts();
+  if (accountsBusy) return;
+  showAccountDeletion(null); accountError(""); accountsDialog.showModal(); loadAccounts();
 };
 $("#accountsClose").onclick = () => accountsDialog.close();
 $("#accountAdd").onclick = () => accountAction("add");
+$("#accountDeleteCancel").onclick = () => showAccountDeletion(null);
+$("#accountDeleteConfirm").onclick = () => accountAction("purge", accountDeletion.id);
 $("#accountsList").onclick = e => {
   const b = e.target.closest("[data-action]");
   if (!b) return;
   const row = b.closest("[data-account]");
-  if (b.dataset.action === "remove" && !confirm(`Удалить аккаунт «${row.querySelector("b").textContent}» из программы? Скачанные файлы останутся на устройстве.`)) return;
-  accountAction(b.dataset.action, row.dataset.account);
+  const name = row.querySelector("b").textContent;
+  if (b.dataset.action === "remove" && !confirm(`Удалить аккаунт «${name}» из программы? Скачанные файлы останутся на устройстве.`)) return;
+  accountAction(b.dataset.action, row.dataset.account, name);
 };
 
 /* ── курсы ── */
