@@ -147,7 +147,8 @@ def _pptx(package, number):
             outline.extend(lines)
         else:
             extra.append(html)
-    page = f'<div class="slide" style="aspect-ratio:{width}/{height}">' + "".join(content) + "</div>" if content else ""
+    page = (f'<div class="slide" style="aspect-ratio:{width}/{height};--slide-ratio:{width/height:.6f}">'
+            + "".join(content) + "</div>") if content else ""
     readable = "<details><summary>Текст слайда</summary>" + _text_lines(outline) + "</details>" if outline else ""
     return page + "".join(extra) + readable, number, len(slides)
 
@@ -301,6 +302,10 @@ def render(path: Path, number: int) -> tuple[str, int, int]:
     return _HTML + body + "</main></body></html>", page, total
 
 
+def native_slide(png: bytes) -> str:
+    return _HTML + f'<div class="native-slide">{_image(png)}</div></main></body></html>'
+
+
 _HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
@@ -309,6 +314,8 @@ _HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 main{max-width:950px;margin:auto;overflow-wrap:anywhere} p{margin:.4em 0} h2{font-size:1.25em;margin:.35em 0}
 img{max-width:100%;height:auto} .muted{color:#59616d} .scroll{overflow:auto}
 table{border-collapse:collapse;margin:.6em 0} td{border:1px solid #cdd2d9;padding:.35em .55em;white-space:pre-wrap;min-width:1.8em}
-.slide{position:relative;container-type:inline-size;overflow:hidden;background:#fff;border:1px solid #cdd2d9;margin:.3em 0 .8em}
+.slide{position:relative;container-type:inline-size;overflow:hidden;background:#fff;border:1px solid #cdd2d9;margin:0 auto .8em;
+width:min(100%,calc((100vh - 24px) * var(--slide-ratio)))}
+.native-slide img{display:block;width:auto;max-width:100%;max-height:calc(100vh - 24px);margin:auto;object-fit:contain}
 .shape{position:absolute;line-height:1.16;font-size:1em} .shape p{margin:0 0 .18em} .picture img{width:100%;height:100%;object-fit:fill}
 </style></head><body><main>"""
