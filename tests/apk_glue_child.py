@@ -1,5 +1,5 @@
 # Запускается из test_apk_unit.py в отдельном процессе: Python-часть приложения .apk на компьютере с подделкой моста.
-import json, os, sys, tempfile, threading, time, urllib.request, urllib.parse
+import json, os, re, sys, tempfile, threading, time, urllib.request, urllib.parse
 import _root; sys.path.insert(0, str(_root.FAKE_JAVA))
 ok = True
 def check(name, cond, extra=""):
@@ -17,7 +17,12 @@ for _ in range(100):
     if Host.url: break
     time.sleep(0.1)
 check("сервер поднялся и сообщил адрес", bool(Host.url), Host.url)
-base = Host.url.split("/?t=")[0]; tok = Host.url.split("?t=")[1]
+base = Host.url.split("/?t=")[0]
+with urllib.request.urlopen(Host.url, timeout=10) as r: page = r.read().decode()
+check("окно отдаётся из папки MOODLE_OFFLINE_UI", "Moodle Offline" in page and len(page) > 10000)
+match = re.search(r'window\.moProfileToken=("[^"]+")', page)
+check("страница приложения получила ключ активного аккаунта", bool(match))
+tok = json.loads(match[1])
 
 def get(path):
     sep = "&" if "?" in path else "?"
@@ -26,8 +31,6 @@ def post(path, body):
     req = urllib.request.Request(f"{base}{path}", data=json.dumps(body).encode(), headers={"X-Token": tok, "Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=10) as r: return json.loads(r.read())
 
-with urllib.request.urlopen(f"{base}/", timeout=10) as r: page = r.read().decode()
-check("окно отдаётся из папки MOODLE_OFFLINE_UI", "Moodle Offline" in page and len(page) > 10000)
 st = get("/api/state")
 check("state: android=True", st.get("android") is True)
 ai = st.get("android_info") or {}

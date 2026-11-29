@@ -30,7 +30,8 @@ MAX_KEYS = 400
 # потеряет данные или связь: где лежат материалы и куда входить, выбранные курсы и своя группа, подключения к нейросетям
 # (их ключи и согласие), а также то, что программа уже записала в саму систему (автозапуск, ночная синхронизация) —
 # если стереть только настройку, в системе останется задача, о которой программа «забудет».
-RESET_KEEP = ("out_dir", "base_url", "username", "remember", "course_ids", "schedule_group", "schedule_excel",
+RESET_KEEP = ("out_dir", "base_url", "username", "remember", "account_user_id", "account_name",
+              "course_ids", "schedule_group", "schedule_excel",
               "ai", "mcp", "watch", "schedule_on", "schedule_time", "schedule_exe")
 
 

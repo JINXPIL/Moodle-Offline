@@ -36,6 +36,7 @@ import dl_rules
 import moodle_offline as mo
 import datadir
 import deadlines
+from accounts import Accounts
 import news
 import notes
 import search
@@ -299,14 +300,21 @@ class GuiReporter(mo.Reporter):
 #  СОСТОЯНИЕ ПРИЛОЖЕНИЯ
 # ════════════════════════════════════════════════════════════════════════════
 class App:
-    def __init__(self):
+    _data_dir = _default_out = None
+
+    def __init__(self, data_dir=None, default_out=None, *, accounts=None, account_id="default"):
+        self._data_dir, self._default_out = data_dir, default_out
+        self.accounts, self.account_id = accounts, account_id
+        self.auth_lock = threading.Lock()
+        self.requests_in_flight = 0
+        self.server_port = None
         self.lock = threading.RLock()
-        self.vault = mo.Vault()
+        self.vault = mo.Vault(data_dir)
         self.settings = self.vault.load_settings()
         self.settings.setdefault("base_url", mo.DEFAULT_URL)
         self.settings.setdefault("mode", 1)
-        self.settings.setdefault("out_dir", str(mo.DEFAULT_OUT))
-        self.ui = uistate.Store(mo.DATA_DIR)          # настройки окна (вид, тема…) — переживают перезапуск и обновление
+        self.settings.setdefault("out_dir", str(self.default_out))
+        self.ui = uistate.Store(self.data_dir)          # настройки окна (вид, тема…) — переживают перезапуск и обновление
         self.rep = GuiReporter(self)
         if getattr(self.vault, "restored", ""):
             self.rep.log(self.vault.restored, "warn")
@@ -339,7 +347,7 @@ class App:
         self.mcp_error = ""
         self._mcp_busy = threading.Lock()                 # start/stop сервера — по одному (стартовый поток и окно)
         self.mcp_log = mcp_server.AccessLog()
-        self.mcp_tools = mcp_server.Tools(lambda: Path(self.settings.get("out_dir") or mo.DEFAULT_OUT),
+        self.mcp_tools = mcp_server.Tools(lambda: Path(self.settings.get("out_dir") or self.default_out),
                                           lambda: {k: v for k, v in self.mcp_cfg().items() if k in ("materials", "notes")})
         self.shutdown = threading.Event()
         self.closing_why = ""         # зачем: "restart" (кнопка) / "update" (новая версия) — чтобы окно написало верно, даже если пропустило промежуточное состояние
@@ -357,7 +365,7 @@ class App:
         self.offline = {"reason": "", "since": "", "cached": ""}   # офлайн-режим: работаем с сохранённым
         self.relogin_tried = 0.0
         self.tracker = watch.Tracker()          # упал / ожил: по ряду проверок
-        self.wlock = watch.Lock(mo.DATA_DIR, "окно")    # кто ведёт автообновление: окно или консольное слежение
+        self.wlock = watch.Lock(self.data_dir, "окно")    # кто ведёт автообновление: окно или консольное слежение
         self.wlock_at = -99.0
         self.auto_why = ""                      # почему автообновление пока не запущено (для подписи в окне)
         self.keep_running = ANDROID             # не выходить, когда страницу закрыли (на телефоне браузер часто в фоне)
@@ -378,16 +386,31 @@ class App:
         self.tr_ip = None
         self.tr_last = None           # итог последнего переноса: {"ok", "kind", "text", ...}
 
+    @property
+    def data_dir(self):
+        return self._data_dir or mo.DATA_DIR
+
+    @property
+    def default_out(self):
+        return self._default_out or mo.DEFAULT_OUT
+
+    def out_conflict(self, path):
+        if self.accounts and self.accounts.overlaps(self.account_id, path or self.default_out):
+            return "Эта папка используется другим аккаунтом. Выберите отдельную папку."
+        return ""
+
     # ── где хранятся данные и перенос с прошлой версии ──
     def data_info(self) -> dict:
-        mode = mo.PLAN.mode if mo.DATA_DIR == mo.PLAN.data_dir else "custom"
-        return {"dir": str(mo.DATA_DIR), "mode": mode, "out": str(self.settings.get("out_dir") or mo.DEFAULT_OUT),
-                "notice": datadir.pending_notice(mo.DATA_DIR)}
+        mode = mo.PLAN.mode if self.data_dir == mo.PLAN.data_dir else "custom"
+        return {"dir": str(self.data_dir), "mode": mode, "out": str(self.settings.get("out_dir") or self.default_out),
+                "notice": datadir.pending_notice(self.data_dir)}
 
     def data_import(self, path: str) -> dict:
         """Копирует данные прошлой версии из указанной папки и сразу подхватывает их (вход, настройки, курсы)."""
+        if self.accounts and (self.account_id != Accounts.LEGACY or len(self.accounts.data["ids"]) > 1):
+            return {"ok": False, "error": "Для этого аккаунта воспользуйтесь разделом «Перенос данных»."}
         try:
-            info = datadir.import_from(Path(path), datadir.Plan(mo.PLAN.mode, mo.APP_DIR, mo.DATA_DIR, mo.DEFAULT_OUT), overwrite=True)
+            info = datadir.import_from(Path(path), datadir.Plan(mo.PLAN.mode, mo.APP_DIR, self.data_dir, self.default_out), overwrite=True)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except OSError as e:
@@ -411,7 +434,7 @@ class App:
             file_delay=mo.parse_delay(st.get("file_delay"), mo.FILE_DELAY),
             wait_minutes=int(st.get("wait_minutes", mo.WAIT_SERVER_MINUTES)),
             use_system_proxy=bool(st.get("use_system_proxy")),
-            control=self.idle_control, reporter=self.rep)
+            control=self.idle_control, reporter=self.rep, login_debug_dir=self.data_dir)
 
     # ── светофор ──
     def set_net(self, status, detail="", latency=None):
@@ -430,6 +453,8 @@ class App:
             # У ручной проверки своя сессия: сессию загрузчика может использовать его поток ожидания.
             client = self.new_client() if manual else self.client or self.new_client()
             st, dt = client.probe()
+            if self.shutdown.is_set():
+                return {"ok": False}
             self.set_net(st, "" if dt is None else f"{dt:.1f} с", dt)
             if not manual:
                 self.watch_feed(st)
@@ -479,6 +504,8 @@ class App:
                     if self.job_state != "idle":
                         interval = max(interval, HEARTBEAT_BUSY)
                     next_probe = time.monotonic() + interval
+                if self.shutdown.is_set():
+                    break
                 now2 = time.monotonic()
                 if now2 - self._tick_at > SLEEP_GAP and not self.bye_at:       # ПК спал или процесс «замораживали»: окно очнётся не сразу
                     self.last_poll = now2
@@ -514,7 +541,7 @@ class App:
     # ── таймер: упал / ожил и автообновление ──
     def watch_other(self) -> str:
         """Кто ещё (не это окно) ведёт таймер, например консольное слежение; пусто — никто."""
-        h = watch.Lock(mo.DATA_DIR).holder()
+        h = watch.Lock(self.data_dir).holder()
         if h and h.get("token") != self.wlock.token and time.time() - float(h.get("ts") or 0) < watch.LOCK_STALE:
             return h.get("who") or "другая программа"
         return ""
@@ -523,7 +550,7 @@ class App:
         """Результат очередной проверки → события «Moodle недоступен» / «снова работает» (если включены)."""
         cfg = watch.normalize(self.settings.get("watch"))["check"]
         self.tracker.down_after = cfg["down_after"]
-        watch.record_check(mo.DATA_DIR, status, time.time())
+        watch.record_check(self.data_dir, status, time.time())
         if self.watch_other():                 # таймер ведёт консоль — она сама сообщит, чтобы не было двух одинаковых уведомлений
             return
         evs = self.tracker.feed(status, time.time())
@@ -535,12 +562,12 @@ class App:
 
     def _watch_notify(self, evs):
         try:
-            mo.watch_notify(evs, self.settings, self.vault, self.rep, Path(self.settings.get("out_dir") or mo.DEFAULT_OUT))
+            mo.watch_notify(evs, self.settings, self.vault, self.rep, Path(self.settings.get("out_dir") or self.default_out))
         except Exception as e:
             self.rep.log(f"Уведомление о состоянии Moodle не отправлено: {mo.describe_error(e)}", "warn")
 
     def auto_ids(self, acfg) -> list:
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         state_courses = {}
         if acfg["scope"] == "existing" and mo.fexists(out / mo.STATE_FILE):
             state_courses = mo.State(out / mo.STATE_FILE).data["courses"]
@@ -563,7 +590,7 @@ class App:
             self.wlock_at = time.monotonic()
         elif self.wlock_at < 0:
             return
-        st = watch.load_state(mo.DATA_DIR)
+        st = watch.load_state(self.data_dir)
         ns = self.net["status"]
         due, why = watch.auto_due(acfg, st["auto"], datetime.now(), moodle_ok=None if ns == "unknown" else ns != "down",
                                   busy=self.job_state != "idle" or bool(self.armed),
@@ -578,20 +605,20 @@ class App:
         acfg = watch.normalize(self.settings.get("watch"))["auto"]
         ids = self.auto_ids(acfg)
         now = time.time()
-        watch.record_attempt(mo.DATA_DIR, now)
+        watch.record_attempt(self.data_dir, now)
         if not ids:
             text = "Автообновление: нет курсов для обновления — выберите курсы в настройках автообновления."
             self.rep.log(text, "warn")
-            watch.record_result(mo.DATA_DIR, False, text, now)
+            watch.record_result(self.data_dir, False, text, now)
             return {"ok": False, "error": text}
         r = self.start_job({"kind": "auto", "sync": True, "auto": True, "course_ids": ids})
         if not r.get("ok"):
-            watch.record_result(mo.DATA_DIR, False, r.get("error", "не удалось начать"), now)
+            watch.record_result(self.data_dir, False, r.get("error", "не удалось начать"), now)
         return r
 
     def watch_info(self) -> dict:
         cfg = watch.normalize(self.settings.get("watch"))
-        st = watch.load_state(mo.DATA_DIR)
+        st = watch.load_state(self.data_dir)
         s = watch.summary(cfg, st, datetime.now(), self.net["status"])
         return {"cfg": cfg, "summary": s, "why": self.auto_why, "net": dict(self.net), "other": self.watch_other(),
                 "scopes": watch.SCOPES, "intervals": list(watch.INTERVALS), "every": list(watch.EVERY), "days": list(watch.DAYS),
@@ -611,7 +638,7 @@ class App:
         """Ничего не качает: считает, сколько файлов из выбранных курсов уже на диске и скольких не хватает."""
         acfg = watch.normalize(self.settings.get("watch"))["auto"]
         ids = self.auto_ids(acfg)
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         a = mo.audit_downloads(out, ids, int(self.settings.get("mode", 1)))
         names = {c.id: c.fullname for c in self.courses}
         rows = [{"id": int(k), "name": names.get(int(k)) or v["name"] or k, "files": v["files"], "missing": v["missing_files"]}
@@ -621,10 +648,13 @@ class App:
 
     def android_info(self) -> dict:
         """Для окна на телефоне: где лежат материалы и видны ли они приложению «Файлы»."""
-        out, home = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT), Path.home()
+        out, home = Path(self.settings.get("out_dir") or self.default_out), Path.home()
         sh = android.shared_storage(home)
+        suggest = android.default_materials(home, datadir.LEGACY_OUT) if sh else None
+        if suggest and self.account_id != Accounts.LEGACY:
+            suggest = suggest.with_name(f"{suggest.name}-{self.account_id[:8]}")
         info = {"out": str(out), "shared": bool(sh), "private_out": android.in_private_storage(out, home),
-                "suggest": str(android.default_materials(home, datadir.LEGACY_OUT)) if sh else "",
+                "suggest": str(suggest) if suggest else "",
                 "kind": "apk" if android.is_apk() else "termux"}
         if android.is_apk():
             info["battery_ok"] = android.battery_exempt()
@@ -671,6 +701,8 @@ class App:
             return {"ok": False, "error": "Эту папку выбрать нельзя: откройте её из списка."}
         if not folders.probe_writable(p):
             return {"ok": False, "error": "В эту папку нельзя записывать — выберите другую."}
+        if error := self.out_conflict(p):
+            return {"ok": False, "error": error}
         with self.lock:
             self.settings["out_dir"] = str(p)
         self.save_settings()
@@ -780,6 +812,15 @@ class App:
 
     # ── вход ──
     def try_saved_login(self, from_offline=False):
+        if not self.auth_lock.acquire(blocking=False):
+            return
+        try:
+            if not self.shutdown.is_set():
+                self._try_saved_login(from_offline)
+        finally:
+            self.auth_lock.release()
+
+    def _try_saved_login(self, from_offline):
         secret = self.vault.load_secret()
         if not secret:
             return
@@ -804,6 +845,9 @@ class App:
                     self.offline.update(reason="сохранённый вход устарел — нажмите «Войти»", need_login=True)
                 else:
                     self.login_state = "idle"
+                    if self.OFFLINE_FILE.exists():
+                        self.go_offline("сохранённый вход устарел — нажмите «Войти»")
+                        self.offline["need_login"] = True
                 return
             if secret.get("username") and secret.get("password"):
                 client.creds = (secret["username"], secret["password"])
@@ -821,8 +865,26 @@ class App:
             self.rep.log(f"Автовход не удался: {mo.describe_error(e)}", "warn")
 
     def login(self, base, username, password, remember, cookie=""):
+        if not self.auth_lock.acquire(blocking=False):
+            return {"ok": False, "error": "Дождитесь окончания входа в Moodle."}
+        try:
+            if self.shutdown.is_set() or self.job_state != "idle":
+                return {"ok": False, "error": "Дождитесь окончания текущей задачи."}
+            return self._login(base, username, password, remember, cookie)
+        finally:
+            self.auth_lock.release()
+
+    def _login(self, base, username, password, remember, cookie):
+        saved_user = self.settings.get("username") or ""
+        saved_uid = self.settings.get("account_user_id") or ""
+        base = mo.normalize_base(base)
+        if self.accounts and ((saved_user or saved_uid) and base != mo.normalize_base(self.settings.get("base_url"))
+                              or (saved_user and not cookie and username.casefold() != saved_user.casefold())):
+            return {"ok": False, "error": "Это другой аккаунт. Выберите его или нажмите «Добавить аккаунт»."}
+        previous_state = self.login_state
         self.login_state, self.login_error = "logging", ""
         try:
+            dashboard = None
             client = self.new_client(base)
             if cookie:
                 client.use_cookie_string(cookie)
@@ -830,6 +892,22 @@ class App:
                     raise mo.LoginError("cookie недействителен или устарел")
             else:
                 client.login(username, password)
+            if self.accounts:
+                dashboard, _ = client.page(client.base + "/my/")
+                profile = dashboard.select_one('.usermenu a[href*="/user/profile.php?id="]')
+                uid = parse_qs(urlparse(profile.get("href", "")).query).get("id", [""])[0] if profile else ""
+                if saved_uid and uid != saved_uid and (cookie or uid or not saved_user):
+                    raise mo.LoginError("Это другой аккаунт Moodle. Выберите его или добавьте отдельно.")
+                if cookie and not saved_uid and (saved_user or self.OFFLINE_FILE.exists()):
+                    raise mo.LoginError("Для повторного входа используйте логин и пароль. После этого можно снова войти по cookie.")
+                if cookie and not uid:
+                    raise mo.LoginError("Moodle не показал идентификатор аккаунта. Войдите по логину и паролю.")
+                if self.accounts.find(client.base, username, uid, exclude=self.account_id):
+                    raise mo.LoginError("Этот аккаунт уже добавлен. Выберите его в списке.")
+                if uid:
+                    self.settings["account_user_id"] = uid
+                if cookie:
+                    username = saved_user
             self.settings["base_url"] = client.base
             self.settings["username"] = username
             self.settings["remember"] = bool(remember)
@@ -839,27 +917,33 @@ class App:
                                         "password": password, "cookies": client.export_cookies()})
             else:
                 self.vault.forget()
-            self._after_login(client, username, remember)
+            self._after_login(client, username, remember, dashboard)
             return {"ok": True}
         except Exception as e:
-            self.login_state, self.login_error = "error", mo.describe_error(e)
+            self.login_state = previous_state if previous_state in ("ok", "offline") else "error"
+            self.login_error = mo.describe_error(e)
             hint = ""
             if "неверн" in self.login_error.lower() or "invalid" in self.login_error.lower():
                 hint = ("Moodle пишет так и при неверном пароле, и при сбое формы входа. Проверьте вход на сайте в браузере. "
                         "Не пробуйте много раз подряд: после нескольких ошибок Moodle может временно заблокировать вход. "
                         "Пока можно войти по cookie (ссылка «Вход по cookie»). "
-                        f"Диагностика без пароля сохранена в {mo.DATA_DIR / 'login_debug.txt'}")
+                        f"Диагностика без пароля сохранена в {self.data_dir / 'login_debug.txt'}")
             return {"ok": False, "error": self.login_error, "hint": hint}
 
-    def _after_login(self, client, username, remember):
+    def _after_login(self, client, username, remember, dashboard=None):
         if remember:
-            client.on_cookies_changed = lambda: self.vault.save_secret(
-                {**self.vault.load_secret(), "base_url": client.base, "cookies": client.export_cookies()})
+            def save_cookies():
+                with self.lock:
+                    if self.client is client and not self.shutdown.is_set() and self.settings.get("remember"):
+                        self.vault.save_secret(
+                            {**self.vault.load_secret(), "base_url": client.base, "cookies": client.export_cookies()})
+            client.on_cookies_changed = save_cookies
         self.client = client
         self.user_name = username
         try:
-            soup, _ = client.page(client.base + "/my/")
-            um = soup.select_one(".usermenu .usertext, .usermenu .login, .usertext")
+            if dashboard is None:
+                dashboard, _ = client.page(client.base + "/my/")
+            um = dashboard.select_one(".usermenu .usertext, .usermenu .login, .usertext")
             if um is not None and mo.clean_text(um.get_text(" ")):
                 self.user_name = mo.clean_text(um.get_text(" "))
         except Exception:
@@ -872,16 +956,21 @@ class App:
         self.courses = client.get_courses()
         self.login_state = "ok"
         self.offline = {"reason": "", "since": "", "cached": ""}
-        if remember:
+        if self.accounts:
+            self.settings["account_name"] = self.user_name
+            self.save_settings()
+        if remember or self.accounts:
             self.save_offline_cache()
         self.rep.log(f"Вход выполнен. Курсов: {len(self.courses)}.")
 
     # ── офлайн-режим: Moodle не работает, а программа — да ──
-    OFFLINE_FILE = mo.DATA_DIR / "offline.json"
+    @property
+    def OFFLINE_FILE(self):
+        return self.data_dir / "offline.json"
 
     def save_offline_cache(self):
         try:
-            mo.fmkdir(mo.DATA_DIR)
+            mo.fmkdir(self.data_dir)
             mo.write_text_atomic(self.OFFLINE_FILE, json.dumps({
                 "user": self.user_name, "username": self.settings.get("username", ""),
                 "base": self.client.base if self.client else self.settings.get("base_url"),
@@ -908,7 +997,7 @@ class App:
                 pass
         if not courses:   # кэша нет — собираем карточки из уже скачанного
             self.adopt_courses(force=True)
-            out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+            out = Path(self.settings.get("out_dir") or self.default_out)
             try:
                 with mo.fopen(out / mo.STATE_FILE, "r", encoding="utf-8") as f:
                     for cid, sc in (json.load(f).get("courses") or {}).items():
@@ -926,15 +1015,20 @@ class App:
         self.rep.log(f"Офлайн-режим ({reason}): курсов в сохранённом списке — {len(courses)}.")
 
     def logout(self):
-        self.vault.forget()
-        self.settings.pop("remember", None)
-        self.save_settings()
-        self.client, self.courses, self.login_state, self.user_name = None, [], "idle", ""
-        self._iot_tok = None
+        if not self.auth_lock.acquire(blocking=False):
+            return {"ok": False, "error": "Дождитесь окончания входа в Moodle."}
         try:
-            self.OFFLINE_FILE.unlink()
-        except OSError:
-            pass
+            with self.lock:
+                if self.job_state != "idle" or self.armed:
+                    return {"ok": False, "error": "Дождитесь завершения загрузки или остановите её."}
+                self.vault.forget()
+                self.settings.pop("remember", None)
+                self.save_settings()
+                self.client, self.courses, self.login_state, self.user_name = None, [], "idle", ""
+                self._iot_tok = None
+                return {"ok": True}
+        finally:
+            self.auth_lock.release()
 
     # ── курсы ──
     def adopt_courses(self, force=False) -> list:
@@ -946,7 +1040,7 @@ class App:
             return []
         self._adopt_at = now
         try:
-            added = mo.adopt_courses(Path(self.settings.get("out_dir") or mo.DEFAULT_OUT))
+            added = mo.adopt_courses(Path(self.settings.get("out_dir") or self.default_out))
         except Exception as e:       # необязательная починка: не должна ломать список курсов
             self.rep.log(f"Курсы из папки сохранения не добавлены в список: {mo.describe_error(e)}", "warn")
             return []
@@ -956,7 +1050,7 @@ class App:
 
     def course_list(self):
         self.adopt_courses()
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         state_courses = {}
         try:
             with mo.fopen(out / mo.STATE_FILE, "r", encoding="utf-8") as f:
@@ -980,7 +1074,7 @@ class App:
         c = next((c for c in self.courses if c.id == cid), None)
         if not c or not c.image or c.image.startswith("data:"):
             return None
-        cache = mo.DATA_DIR / "covers"
+        cache = self.data_dir / "covers"
         p = cache / f"{cid}.bin"
         meta = cache / f"{cid}.type"
         if p.exists() and meta.exists():
@@ -1000,7 +1094,7 @@ class App:
     def course_structure(self, cid: int, live=False):
         if not live:
             self.adopt_courses()
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         sc = {}
         try:
             with mo.fopen(out / mo.STATE_FILE, "r", encoding="utf-8") as f:
@@ -1021,7 +1115,7 @@ class App:
                 return d
             except (OSError, ValueError):
                 pass
-        cache = mo.DATA_DIR / "structure" / f"{cid}.json"
+        cache = self.data_dir / "structure" / f"{cid}.json"
         if cache.exists() and not live:
             d = json.loads(cache.read_text(encoding="utf-8"))
             d["downloaded"] = False
@@ -1067,7 +1161,7 @@ class App:
         url = reader.norm_url(url or "")
         if not reader.same_site(url, host):
             return {"ok": False, "error": "это адрес не с сайта Moodle — откройте его в браузере"}
-        cached = reader.load(mo.DATA_DIR, url)
+        cached = reader.load(self.data_dir, url)
 
         def from_cache(note):
             d = dict(cached, ok=True, cached=True, note=note)
@@ -1104,7 +1198,7 @@ class App:
                     return from_cache(f"не удалось обновить ({msg}) — показана сохранённая копия")
                 return {"ok": False, "error": msg}
         rec = reader.render(text, final, host)
-        reader.save(mo.DATA_DIR, url, rec)
+        reader.save(self.data_dir, url, rec)
         rec = dict(rec, ok=True, cached=False, url=url, note="")
         rec["saved"] = datetime.now().strftime("%d.%m.%Y %H:%M")
         return rec
@@ -1135,7 +1229,7 @@ class App:
         url = reader.norm_url(url or "")
         if not reader.same_site(url, host):
             return {"error": "адрес не с сайта Moodle", "code": 400}
-        ip = reader.image_path(mo.DATA_DIR, url)
+        ip = reader.image_path(self.data_dir, url)
         if ip.is_file():
             try:
                 return {"path": ip, "ct": ip.with_name(ip.name + ".ct").read_text(encoding="utf-8").strip() or "image/png", "name": ip.name}
@@ -1331,14 +1425,14 @@ class App:
         if what == "all":
             with self.lock:
                 try:
-                    mo.write_text_atomic(mo.DATA_DIR / "settings.json.before-reset",
+                    mo.write_text_atomic(self.data_dir / "settings.json.before-reset",
                                          json.dumps(self.settings, ensure_ascii=False, indent=2), durable=True)
                 except OSError as e:
                     return {"ok": False, "error": "не удалось сохранить копию настроек: " + mo.describe_error(e)}
                 new, dropped = uistate.reset_settings(self.settings)
                 new.setdefault("base_url", mo.DEFAULT_URL)
                 new.setdefault("mode", 1)
-                new.setdefault("out_dir", str(mo.DEFAULT_OUT))
+                new.setdefault("out_dir", str(self.default_out))
                 self.settings = new
                 self.save_settings()
             self.rep.log(f"Настройки программы сброшены по умолчанию ({len(dropped)} шт.); копия — settings.json.before-reset")
@@ -1364,7 +1458,7 @@ class App:
         return g
 
     def schedule_status(self):
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         st = self.settings
         slug = self.own_group()
         gname = sched.group_name(slug) if slug else ""
@@ -1409,7 +1503,7 @@ class App:
 
     # ── чужие расписания, история, файл для друзей ──
     def _out(self) -> Path:
-        return Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        return Path(self.settings.get("out_dir") or self.default_out)
 
     def other_save(self, b):
         """Добавить чужую группу (или обновить уже добавленную) и сразу скачать её расписание."""
@@ -1514,7 +1608,7 @@ class App:
     def excel_status(self):
         st = self.settings
         cfg = st.get("schedule_excel") or {}
-        out = Path(st.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(st.get("out_dir") or self.default_out)
         info = {"mode": cfg.get("mode") if cfg.get("mode") in ("site", "local") else "auto",
                 "name": cfg.get("name") or "", "text": (cfg.get("sig") or {}).get("text", ""),
                 "ctx": " › ".join((cfg.get("sig") or {}).get("ctx", [])), "on": "excel" in (st.get("schedule_sources") or []),
@@ -1602,7 +1696,7 @@ class App:
             return {"ok": False, "error": "в таблице не нашёл блоков «Группа : …» — это не расписание занятий"}
         if not any(xs.group_key(n) == xs.group_key(group) for n in names):
             return {"ok": False, "error": f"в файле нет группы «{sched.group_name(group) or group}». В нём: " + ", ".join(names[:12])}
-        out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.settings.get("out_dir") or self.default_out)
         self._write_bin(out / sched.SCHEDULE_DIR / "excel" / sched.LOCAL_XLSX, data)
         with self.lock:
             self.settings["schedule_excel"] = {"mode": "local", "name": mo.safe_filename(name or "") or sched.LOCAL_XLSX}
@@ -1642,20 +1736,21 @@ class App:
         return out
 
     def _save_sso(self, cookies):
-        if not cookies or not self.settings.get("remember"):
-            return
-        try:
-            sec = self.vault.load_secret()
-            merged = {(c.get("domain"), c.get("name"), c.get("path")): c for c in (sec.get("sso_cookies") or [])}
-            for c in cookies:
-                if not (c.get("domain") or "").lstrip(".").endswith(SSO_DOMAIN) or "do.sevsu.ru" in c.get("domain", ""):
-                    continue
-                merged[(c.get("domain"), c.get("name"), c.get("path"))] = c
-            sec["sso_cookies"] = list(merged.values())[-60:]
-            sec.pop("portals", None)
-            self.vault.save_secret(sec)
-        except Exception:
-            pass
+        with self.lock:
+            if self.shutdown.is_set() or not cookies or not self.settings.get("remember"):
+                return
+            try:
+                sec = self.vault.load_secret()
+                merged = {(c.get("domain"), c.get("name"), c.get("path")): c for c in (sec.get("sso_cookies") or [])}
+                for c in cookies:
+                    if not (c.get("domain") or "").lstrip(".").endswith(SSO_DOMAIN) or "do.sevsu.ru" in c.get("domain", ""):
+                        continue
+                    merged[(c.get("domain"), c.get("name"), c.get("path"))] = c
+                sec["sso_cookies"] = list(merged.values())[-60:]
+                sec.pop("portals", None)
+                self.vault.save_secret(sec)
+            except Exception:
+                pass
 
     # ── элективы: основной путь — программный интерфейс сайта (iotapi); снимок страницы через браузер — запасной ──
     def _iot(self, password=None, username=None, run=False):
@@ -1664,7 +1759,7 @@ class App:
         ctl = mo.Control()
         if run:
             self.el_ctl = ctl
-        e = iotapi.Iot(Path(self.settings.get("out_dir") or mo.DEFAULT_OUT), mo.DATA_DIR, IotReporter(self.rep), ctl,
+        e = iotapi.Iot(Path(self.settings.get("out_dir") or self.default_out), self.data_dir, IotReporter(self.rep), ctl,
                        creds=self._el_creds(password, username), cookies=self._sso_cookies(),
                        use_system_proxy=bool(self.settings.get("use_system_proxy")),
                        page_delay=mo.parse_delay(self.settings.get("page_delay"), mo.PAGE_DELAY),
@@ -1686,7 +1781,7 @@ class App:
     def _electives(self, password=None, username=None):
         url = self.settings.get("electives_url") or el.ELECTIVES_URL
         host = mo.urlparse(url).hostname
-        return el.Electives(Path(self.settings.get("out_dir") or mo.DEFAULT_OUT), mo.DATA_DIR, self.rep, mo.Control(),
+        return el.Electives(Path(self.settings.get("out_dir") or self.default_out), self.data_dir, self.rep, mo.Control(),
                             url=url, creds=self._el_creds(password, username), cookies=self._sso_cookies(),
                             use_system_proxy=bool(self.settings.get("use_system_proxy")),
                             page_delay=mo.parse_delay(self.settings.get("page_delay"), mo.PAGE_DELAY)), host
@@ -1720,11 +1815,11 @@ class App:
                 if sent else "Ничего не изменилось — попробуйте позже.")
             self.rep.log(f"{what}: {msg}", "warn")
             return {"ok": False, "error": msg, "offline": True, "sent": sent, "need_password": False,
-                    "debug": str(mo.DATA_DIR / "iot_debug.txt")}
+                    "debug": str(self.data_dir / "iot_debug.txt")}
         msg = str(ex) if isinstance(ex, iotapi.IotError) else mo.describe_error(ex)
         self.rep.log(f"{what}: {msg}", "warn")
         return {"ok": False, "error": msg, "need_password": need or "вход не удался" in msg,
-                "debug": str(mo.DATA_DIR / "iot_debug.txt")}
+                "debug": str(self.data_dir / "iot_debug.txt")}
 
     def electives_cancel(self):
         """«Отмена» в окне: останавливает идущее действие с сайтом элективов (между запросами) и то, что ждёт своей очереди."""
@@ -1788,7 +1883,7 @@ class App:
             except Exception as ex:
                 return {"ok": False, "error": mo.describe_error(ex),
                         "need_password": "логин и пароль" in str(ex) or "вход не удался" in str(ex),
-                        "debug": str(mo.DATA_DIR / "electives_debug.txt")}
+                        "debug": str(self.data_dir / "electives_debug.txt")}
             self._keep_portal_cookies(e, host)
             return {"ok": True, "state": self.electives_state(), "new": len(st.get("new", []))}
 
@@ -1819,7 +1914,7 @@ class App:
         if running and installing:        # пока идёт обновление, его временные файлы не трогаем
             busy = [updater.new_path(running), updater.part_path(running), running + ".new.part", updater.old_path(running)]
         with self.ov_lock:
-            r = oldver.scan(dirs, mo.VERSION, running=running, busy=busy, skip=[mo.DATA_DIR, self.lk_out()])
+            r = oldver.scan(dirs, mo.VERSION, running=running, busy=busy, skip=[self.data_dir, self.lk_out()])
         r.update(ok=True, current=mo.VERSION, system=system, need_access=need, can_ask=android.is_apk(), apk=android.is_apk())
         return r
 
@@ -1832,13 +1927,13 @@ class App:
         return {"ok": True, **res, "state": self.oldver_scan()}
 
     def lk_out(self) -> Path:
-        return Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        return Path(self.settings.get("out_dir") or self.default_out)
 
     def lk_state(self):
         data = lk.load(self.lk_out())
         d = {"has": bool(data and lk.has_rows(data)), "url": lk.GRADE_URL, "dir": lk.LK_DIR,
              "has_creds": self._el_creds() is not None, "username": self.settings.get("username") or "",
-             "debug": str(mo.DATA_DIR / "lk_debug.txt")}
+             "debug": str(self.data_dir / "lk_debug.txt")}
         if d["has"]:
             d.update(data=data, summary=lk.summary(data), fetched=data.get("fetched"))
         return d
@@ -1876,11 +1971,11 @@ class App:
                 diag = getattr(ex, "diag", None)
                 if diag:       # только адреса и названия форм входа — без паролей и без содержимого страницы
                     try:
-                        mo.write_text_atomic(mo.DATA_DIR / "lk_debug.txt", "\n".join(diag) + "\n")
+                        mo.write_text_atomic(self.data_dir / "lk_debug.txt", "\n".join(diag) + "\n")
                     except OSError:
                         pass
                 self.rep.log(f"Успеваемость: {msg}", "warn")
-                return {"ok": False, "error": msg, "debug": str(mo.DATA_DIR / "lk_debug.txt"),
+                return {"ok": False, "error": msg, "debug": str(self.data_dir / "lk_debug.txt"),
                         "need_password": "логин и пароль" in msg or "вход не удался" in msg or "страницу входа" in msg}
 
     def lk_import(self, rfile, length):
@@ -2008,12 +2103,13 @@ class App:
             if not selected:
                 raise mo.MoodleError("не выбрано ни одного курса")
             st = self.settings
-            opts = mo.JobOptions(out_dir=Path(st.get("out_dir") or mo.DEFAULT_OUT), mode=int(st.get("mode", 1)),
+            opts = mo.JobOptions(out_dir=Path(st.get("out_dir") or self.default_out), mode=int(st.get("mode", 1)),
                                  sync=bool(params.get("sync")), pdf=bool(st.get("pdf")), zip=bool(st.get("zip")),
                                  original_names=bool(st.get("original_names")), index_in_mode2=bool(st.get("index_in_mode2")),
                                  keep_versions=bool(st.get("keep_versions", True)), rules=st.get("rules"), dir_template=st.get("layout_dir") or "",
                                  file_template=st.get("layout_file") or "", news=st.get("news"),
                                  calendar=st.get("calendar"), calendar_on=deadlines.normalize(st.get("calendar"))["auto"],
+                                 schedule_group=self.own_group(),
                                  grades_on=bool(st.get("save_grades", True)))
             auto = bool(params.get("auto"))
             self.rep.log(f"{'Автообновление' if auto else 'Быстрая синхронизация' if opts.sync else 'Загрузка'}: курсов {len(selected)}, "
@@ -2026,7 +2122,7 @@ class App:
                     "stopped": "Остановлено"}.get(res.aborted, "Готово")
             text = f"{'Автообновление. ' if auto else ''}{head} за {took}. {mo.summary_text(res, opts)}"
             if auto:
-                watch.record_result(mo.DATA_DIR, res.aborted is None, text, time.time())
+                watch.record_result(self.data_dir, res.aborted is None, text, time.time())
             self.last_result = {"ok": res.aborted is None, "text": text, "aborted": res.aborted,
                                 "failures": len(res.failures), "new": len(res.new_files), "news": len(res.events)}
             self.rep.log(text)
@@ -2045,7 +2141,7 @@ class App:
             self.rep.log(f"Ошибка: {msg}", "error")
             mo.notify(mo.APP_NAME, f"Ошибка: {msg}", ok=False)
             if params.get("auto"):
-                watch.record_result(mo.DATA_DIR, False, f"Автообновление не вышло: {msg}", time.time())
+                watch.record_result(self.data_dir, False, f"Автообновление не вышло: {msg}", time.time())
         finally:
             self._cal_badge_at = -99.0     # сроки могли измениться — значок пересчитать сразу
             if self.client:
@@ -2070,7 +2166,7 @@ class App:
         if params.get("profile"):
             return self._schedule_job_other(params, t0)
         try:
-            job = sched.ScheduleJob(Path(st.get("out_dir") or mo.DEFAULT_OUT), self.own_group(),
+            job = sched.ScheduleJob(Path(st.get("out_dir") or self.default_out), self.own_group(),
                                     st.get("schedule_sources") or sched.DEFAULT_SOURCES, self.rep, self.control,
                                     urls=st.get("schedule_urls"), pdf=bool(st.get("schedule_pdf", True)),
                                     use_system_proxy=bool(st.get("use_system_proxy")),
@@ -2162,7 +2258,7 @@ class App:
 
     # ── перенос данных на другое устройство (архив / Wi-Fi) ──
     def _tr_roots(self):
-        return Path(self.settings.get("out_dir") or mo.DEFAULT_OUT), mo.DATA_DIR
+        return Path(self.settings.get("out_dir") or self.default_out), self.data_dir
 
     def _tr_sender_info(self):
         sd = self.tr_sender
@@ -2283,7 +2379,7 @@ class App:
         """Архив, выбранный в окне, приходит сюда потоком — кладём во временный файл и запускаем импорт."""
         if self.job_state != "idle":
             return {"ok": False, "error": "сейчас идёт другая задача"}
-        tmp = mo.DATA_DIR / "incoming_transfer.zip"
+        tmp = self.data_dir / "incoming_transfer.zip"
         mo.fmkdir(tmp.parent)
         got = 0
         with mo.fopen(tmp, "wb") as f:
@@ -2310,7 +2406,7 @@ class App:
 
     # ── поиск по материалам ──
     def search_index(self) -> search.Index:
-        path = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        path = Path(self.settings.get("out_dir") or self.default_out)
         with self.lock:
             if not self._search or self._search[0] != path:
                 self._search = (path, search.Index(path))
@@ -2336,7 +2432,7 @@ class App:
         with self.lock:
             if self.search_thread and self.search_thread.is_alive():
                 return {"ok": False, "error": "индексация уже идёт"}
-            out = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+            out = Path(self.settings.get("out_dir") or self.default_out)
             if not out.is_dir():
                 return {"ok": False, "error": "папка с материалами не найдена — сначала скачайте что-нибудь"}
             self.search_ev.clear()
@@ -2366,10 +2462,10 @@ class App:
 
     # ── заметки ──
     def notes_out(self) -> Path:
-        return Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        return Path(self.settings.get("out_dir") or self.default_out)
 
     def notes_trash(self) -> Path:
-        return mo.DATA_DIR / "notes_trash"
+        return self.data_dir / "notes_trash"
 
     def notes_list(self, q) -> dict:
         try:
@@ -2511,6 +2607,8 @@ class App:
 
     def _mcp_apply(self, wait: float):
         with self.lock:
+            if self.shutdown.is_set():
+                return
             cfg = self.mcp_cfg()
             if self.mcp and (not cfg["enabled"] or self.mcp.port != cfg["port"]):
                 self.mcp.stop()
@@ -2525,6 +2623,8 @@ class App:
                 return
         end = time.monotonic() + max(0.0, wait)
         while True:
+            if self.shutdown.is_set():
+                return
             srv = mcp_server.McpServer(cfg["port"], self.mcp_tools, self.mcp_token, self.mcp_log, mo.VERSION)
             try:
                 srv.start()
@@ -2536,6 +2636,9 @@ class App:
                     self.mcp_error = f"Порт {cfg['port']} занят или недоступен ({getattr(e, 'strerror', '') or e}). Выберите другой порт."
                 return
             with self.lock:
+                if self.shutdown.is_set():
+                    srv.stop()
+                    return
                 self.mcp, self.mcp_error = srv, ""
             return
 
@@ -2800,7 +2903,7 @@ class App:
 
     # ── календарь и дедлайны ──
     def cal_out(self) -> Path:
-        return Path(self.settings.get("out_dir") or mo.DEFAULT_OUT)
+        return Path(self.settings.get("out_dir") or self.default_out)
 
     def cal_store(self) -> deadlines.Store:
         path = self.cal_out() / deadlines.DEADLINES_FILE
@@ -2822,7 +2925,8 @@ class App:
             days, course = 14, 0
         lessons = deadlines.load_lessons(out) if cfg["lessons"] else []
         v = deadlines.view(self.cal_store(), lessons, cfg, time.time(), days=days, show=q.get("show") or "all", course=course,
-                           with_done=(q.get("done") == "1") if "done" in q else None, with_gone=q.get("gone") == "1")
+                           with_done=(q.get("done") == "1") if "done" in q else None, with_gone=q.get("gone") == "1",
+                           group=self.own_group())
         ics = out / deadlines.CALENDAR_DIR / deadlines.ICS_FILE
         v.update({"cfg": cfg, "ics": ics.exists(), "has_lessons": bool(lessons),
                   "offline": self.login_state == "offline" or not self.client})
@@ -2831,7 +2935,7 @@ class App:
     def cal_write(self):
         """Пересобирает .ics и страницу (после «сделано» или смены настроек). Ошибки записи — не помеха."""
         try:
-            return deadlines.write_outputs(self.cal_out(), self.cal_store(), self.cal_cfg())
+            return deadlines.write_outputs(self.cal_out(), self.cal_store(), self.cal_cfg(), group=self.own_group())
         except OSError as e:
             self.rep.log(f"Календарь: файлы не записаны ({e})", "warn")
             return {}
@@ -2863,8 +2967,12 @@ class App:
     def cal_ics(self):
         """Тело .ics для скачивания (всегда свежее из сохранённых данных)."""
         w = self.cal_write()
-        p = Path(w["ics"]) if w else self.cal_out() / deadlines.CALENDAR_DIR / deadlines.ICS_FILE
-        return p.read_bytes() if p.exists() else b""
+        return Path(w["ics"]).read_bytes() if w else b""
+
+    def cal_page(self):
+        if not self.cal_store().path.exists() or not self.cal_write():
+            return {"ok": False, "error": "Страница ещё не создана — обновите сроки."}
+        return {"ok": True, "path": f"{deadlines.CALENDAR_DIR}/{deadlines.PAGE_FILE}"}
 
     def cal_badge(self) -> int:
         """Сколько неотмеченных сроков уже просрочено или истекает сегодня — для значка на вкладке (кэш на 20 секунд)."""
@@ -2872,7 +2980,7 @@ class App:
         if now - self._cal_badge_at < 20:
             return self._cal_badge
         try:
-            v = deadlines.view(self.cal_store(), [], self.cal_cfg(), time.time(), days=1, with_done=False)
+            v = deadlines.view(self.cal_store(), [], self.cal_cfg(), time.time(), days=1, with_done=False, group=self.own_group())
             self._cal_badge = v["counts"]["overdue"] + v["counts"]["today"]
         except Exception:
             self._cal_badge = 0
@@ -2882,7 +2990,7 @@ class App:
     def cal_watch_tick(self):
         """Раз в несколько минут, пока открыто окно: не пора ли напомнить о сроке (без сети, по сохранённому)."""
         try:
-            n = mo.calendar_watch(self.cal_out(), self.settings, self.vault, self.rep)
+            n = mo.calendar_watch(self.cal_out(), {**self.settings, "schedule_group": self.own_group()}, self.vault, self.rep)
             if n:
                 self.rep.log(f"Календарь: напоминаний о сроках — {n}")
         except Exception as e:
@@ -2899,7 +3007,7 @@ class App:
             client = self.client
             client.control = self.control
             client.rep = self.rep
-            r = mo.calendar_sync(client, self.cal_out(), self.settings, self.rep)
+            r = mo.calendar_sync(client, self.cal_out(), {**self.settings, "schedule_group": self.own_group()}, self.rep)
             ncfg = news.normalize(self.settings.get("news"))
             evs = [e for e in r["events"] if ncfg["enabled"] and ncfg["track"].get(e["kind"])]
             if evs:
@@ -2928,7 +3036,7 @@ class App:
     # ── правила скачивания ──
     # ── «Что нового» ──
     def news_log(self) -> news.NewsLog:
-        path = Path(self.settings.get("out_dir") or mo.DEFAULT_OUT) / mo.NEWS_FILE
+        path = Path(self.settings.get("out_dir") or self.default_out) / mo.NEWS_FILE
         with self.lock:
             if not self._news or self._news[0] != path:
                 self._news = (path, news.NewsLog(path))
@@ -3225,6 +3333,94 @@ def inside(base: Path, target: Path) -> bool:
 #  HTTP-СЕРВЕР ИНТЕРФЕЙСА
 # ════════════════════════════════════════════════════════════════════════════
 APP: App | None = None
+LAUNCH_TOKEN = ""
+ACCOUNT_LOCK = threading.RLock()
+
+
+def make_account_app(accounts, account):
+    return App(accounts.directory(account), accounts.output(account), accounts=accounts, account_id=account)
+
+
+def start_account_workers(app, restart=False):
+    threading.Thread(target=app.heartbeat_loop, daemon=True).start()
+    threading.Thread(target=app.mcp_apply, kwargs={"wait": 15.0 if restart else 5.0}, daemon=True).start()
+    if not app.settings.get("no_geo_check"):
+        threading.Thread(target=app.check_geo, daemon=True).start()
+    threading.Thread(target=app.try_saved_login, daemon=True).start()
+    threading.Thread(target=app.repair_schedule, daemon=True).start()
+
+
+def account_action(app, action, account):
+    global APP
+    with ACCOUNT_LOCK:
+        if APP is not app or app.shutdown.is_set():
+            return {"ok": False, "error": "Аккаунт уже изменился. Обновите окно."}
+        registry = app.accounts
+        ids = list(registry.data["ids"])
+        active = app.account_id
+        if action not in ("add", "switch", "remove") or (action != "add" and account not in ids):
+            return {"ok": False, "error": "Аккаунт не найден."}
+        if action == "switch" and active == account:
+            return {"ok": True}
+        if not app.auth_lock.acquire(blocking=False):
+            return {"ok": False, "error": "Дождитесь окончания входа в Moodle."}
+        try:
+            with app.lock:
+                if (app.job_state != "idle" or app.armed or app.requests_in_flight > 1
+                        or app.upd_install["state"] in ("downloading", "ready") or app.closing):
+                    return {"ok": False, "error": "Дождитесь завершения текущей задачи или остановите её."}
+                return change_account(app, registry, ids, active, action, account)
+        finally:
+            app.auth_lock.release()
+
+
+def change_account(app, registry, ids, active, action, account):
+    global APP
+    retired = list(registry.data.get("retired", []))
+    if action == "add":
+        account = registry.new_id()
+        if registry.overlaps(account, registry.directory(account)):
+            return {"ok": False, "error": "Выберите отдельную папку для материалов текущего аккаунта."}
+        ids.append(account)
+    if action == "remove":
+        vault = mo.Vault(registry.directory(account))
+        settings = vault.load_settings()
+        out = settings.get("out_dir") or registry.output(account)
+        retired.append(str(Path(out).resolve()))
+        if account != registry.LEGACY:
+            retired.append(str(registry.directory(account).resolve()))
+        ids.remove(account)
+        if not ids:
+            ids.append(registry.new_id())
+    new_id = (ids[0] if active == account else active) if action == "remove" else account
+    replacement = make_account_app(registry, new_id) if new_id != active else None
+    if action == "remove":
+        vault.forget()
+        mo.funlink(vault.dir / "offline.json")
+        for key in ("username", "account_name", "account_user_id", "remember"):
+            settings.pop(key, None)
+        vault.save_settings(settings)
+    registry.save(new_id, ids, retired)
+    if replacement is None:
+        return {"ok": True}
+    replacement.keep_running = app.keep_running
+    replacement.window_seen = app.window_seen
+    replacement.server_port = app.server_port
+    if replacement.server_port is not None:
+        try:
+            write_instance_info(replacement)
+        except OSError as e:
+            replacement.rep.log(f"Не удалось обновить gui.json: {mo.describe_error(e)}", "warn")
+    APP = replacement
+    app.shutdown.set()
+    app.idle_control.stop()
+    app.search_ev.set()
+    app.wlock.release()
+    app.transfer_stop()
+    if app.mcp:
+        app.mcp.stop()
+    start_account_workers(replacement)
+    return {"ok": True, "token": replacement.token}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3243,17 +3439,23 @@ class Handler(BaseHTTPRequestHandler):
         """Падение внутри обработчика раньше обрывало соединение без ответа, и окно писало «Программа закрыта», хотя программа
         работала. Теперь окно получает ответ 500 с причиной, а сбой попадает в errors.log и «Журнал»."""
         self._started = False
+        with ACCOUNT_LOCK:
+            self.app = APP
+            self.app.requests_in_flight += 1
         try:
             fn()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             return                                  # окно закрыло соединение само (остановили скачивание, ушли со страницы) — не сбой
         except Exception as e:                      # noqa: BLE001
-            short = log_error(self.path.split("?")[0], e, APP.rep if APP else None)
+            short = log_error(self.path.split("?")[0], e, self.app.rep if self.app else None)
             if not self._started:
                 try:
                     self._send(500, {"error": "Сбой внутри программы: " + short, "internal": True})
                 except Exception:                   # noqa: BLE001
                     pass
+        finally:
+            with ACCOUNT_LOCK:
+                self.app.requests_in_flight -= 1
 
     def do_GET(self):
         self._guard(self._do_get)
@@ -3279,16 +3481,16 @@ class Handler(BaseHTTPRequestHandler):
     def _send_reader_file(self, url):
         """Отдаёт файл или картинку Moodle окну программы. Картинки запоминаем (читаются и без интернета). Опасные типы
         (html, svg — в них бывают скрипты) отдаём только как скачивание и под «песочницей»."""
-        res = APP.reader_file_open(url)
+        res = self.app.reader_file_open(url)
         if res.get("error"):
             return self._send(res.get("code", 404), {"error": res["error"]})
         safe_hdr = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
         if res.get("path"):
             data = res["path"].read_bytes()
             return self._send(200, data, res["ct"], {"Cache-Control": "max-age=3600"})
-        with APP.reader_lock, APP._no_wait():
+        with self.app.reader_lock, self.app._no_wait():
             try:
-                r, ct, name = APP.reader_file_fetch(res["url"])
+                r, ct, name = self.app.reader_file_fetch(res["url"])
             except mo.ExternalLink as e:
                 return self._send(502, {"error": "файл лежит на другом сайте: " + e.url})
             except Exception as e:
@@ -3296,7 +3498,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if ct == "text/html" or ct == "application/xhtml+xml":
                     return self._send(502, {"error": "по этому адресу не файл, а страница"})
-                inline = ct in APP.READER_INLINE or ct.startswith(("audio/", "video/"))
+                inline = ct in self.app.READER_INLINE or ct.startswith(("audio/", "video/"))
                 size = int(r.headers.get("Content-Length") or 0)
                 self.send_response(200)
                 self.send_header("Content-Type", ct if not ct.startswith("text/") else ct + "; charset=utf-8")
@@ -3322,12 +3524,12 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             buf.append(chunk)
                 if keep and buf:
-                    ip = reader.image_path(mo.DATA_DIR, res["url"])
+                    ip = reader.image_path(self.app.data_dir, res["url"])
                     try:
                         ip.parent.mkdir(parents=True, exist_ok=True)
                         ip.with_name(ip.name + ".ct").write_text(ct, encoding="utf-8")
                         ip.write_bytes(b"".join(buf))
-                        reader.prune_files(mo.DATA_DIR)
+                        reader.prune_files(self.app.data_dir)
                     except OSError:
                         pass
             except (BrokenPipeError, ConnectionResetError):
@@ -3340,7 +3542,12 @@ class Handler(BaseHTTPRequestHandler):
         return host in ("127.0.0.1", "localhost")      # защита от DNS-rebinding
 
     def _token_ok(self, tok: str) -> bool:
-        return self._host_ok() and secrets.compare_digest(tok or "", APP.token)
+        return self._host_ok() and secrets.compare_digest(tok or "", self.app.token)
+
+    def _launch_authorized(self, q):
+        token = self.headers.get("X-Token") or q.get("t", "")
+        return bool(LAUNCH_TOKEN and self._host_ok() and self._same_origin()
+                    and secrets.compare_digest(token, LAUNCH_TOKEN))
 
     def _same_origin(self) -> bool:
         """Запрос пришёл от самого окна программы (или не из браузера: консоль, приложение .apk, вторая копия программы).
@@ -3356,7 +3563,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve_files(self, rel: str):
         """Файл из папки с материалами. Докачка частями (Range) нужна видео и аудио: без неё их нельзя перематывать."""
-        out = Path(APP.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.app.settings.get("out_dir") or self.app.default_out)
         target = out / rel
         if not rel or not inside(out, target) or not target.is_file():
             return self._send(404, {"error": "not found"})
@@ -3405,7 +3612,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _serve_pdf_page(self, q):
-        out = Path(APP.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.app.settings.get("out_dir") or self.app.default_out)
         target = out / q.get("path", "")
         if target.suffix.lower() != ".pdf" or not inside(out, target) or not target.is_file():
             return self._send(404, {"error": "PDF не найден"})
@@ -3421,7 +3628,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, png, "image/png", {"X-PDF-Page": str(number), "X-PDF-Pages": str(total)})
 
     def _serve_office_page(self, q):
-        out = Path(APP.settings.get("out_dir") or mo.DEFAULT_OUT)
+        out = Path(self.app.settings.get("out_dir") or self.app.default_out)
         target = out / q.get("path", "")
         if target.suffix.lower() not in office_preview.FORMATS or not inside(out, target) or not target.is_file():
             return self._send(404, {"error": "Документ не найден"})
@@ -3458,11 +3665,13 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
             page = (UI_DIR / "index.html").read_bytes()
-            if self._authorized(q):        # с ключом окна — сразу вписываем его настройки (вид, тема…), чтобы страница открылась уже настроенной
-                page = page.replace(b"<head>", b"<head>" + uistate.page_script(APP.ui.get()), 1)
+            if self._authorized(q) or self._launch_authorized(q):
+                boot = (f'<script>window.moProfileToken={json.dumps(self.app.token)};'
+                        f'window.moAccountId={json.dumps(self.app.account_id)}</script>').encode()
+                page = page.replace(b"<head>", b"<head>" + uistate.page_script(self.app.ui.get()) + boot, 1)
             return self._send(200, page, "text/html; charset=utf-8")
         if u.path == "/api/ping":
-            ok = self._authorized(q)
+            ok = self._authorized(q) or self._launch_authorized(q)
             return self._send(200, {"ok": ok, **({"version": mo.VERSION, "pid": os.getpid()} if ok else {})})
         if u.path.startswith("/f/"):
             # Ключ — в самом адресе: относительные ссылки страницы (скрипты, стили, картинки, соседние разделы пакета)
@@ -3478,66 +3687,71 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/office/page":
             return self._serve_office_page(q)
         if u.path == "/api/state":
-            if not APP.window_seen and android.is_apk():
-                APP.window_seen = True
+            if not self.app.window_seen and android.is_apk():
+                self.app.window_seen = True
                 print("Окно приложения подключилось к программе", flush=True)
             return self._send(200, self.state(int(q.get("since", 0) or 0), int(q["dsince"]) if q.get("dsince", "").isdigit() else None))
         if u.path == "/api/courses":
-            return self._send(200, APP.course_list())
+            return self._send(200, self.app.course_list())
+        if u.path == "/api/accounts":
+            with ACCOUNT_LOCK:
+                if self.app is not APP:
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, self.app.accounts.listing())
         if u.path == "/api/course":
-            return self._send(200, APP.course_structure(int(q.get("id", 0) or 0), live=q.get("live") == "1"))
+            return self._send(200, self.app.course_structure(int(q.get("id", 0) or 0), live=q.get("live") == "1"))
         if u.path == "/api/schedule/groups":
-            return self._send(200, APP.schedule_groups(q.get("dept") or None, bool(q.get("refresh"))))
+            return self._send(200, self.app.schedule_groups(q.get("dept") or None, bool(q.get("refresh"))))
         if u.path == "/api/schedule/excel/links":
-            return self._send(200, APP.excel_links())
+            return self._send(200, self.app.excel_links())
         if u.path == "/api/update":
-            return self._send(200, APP.update_status())
+            return self._send(200, self.app.update_status())
         if u.path == "/api/schedule":
-            return self._send(200, APP.schedule_status())
+            return self._send(200, self.app.schedule_status())
         if u.path == "/api/electives":
-            return self._send(200, APP.electives_state())
+            return self._send(200, self.app.electives_state())
         if u.path == "/api/lk":
-            return self._send(200, APP.lk_state())
+            return self._send(200, self.app.lk_state())
         if u.path == "/api/oldver":
-            return self._send(200, APP.oldver_scan())
+            return self._send(200, self.app.oldver_scan())
         if u.path == "/api/transfer":
-            return self._send(200, APP.transfer_state())
+            return self._send(200, self.app.transfer_state())
         if u.path == "/api/rules":
-            return self._send(200, APP.rules_info())
+            return self._send(200, self.app.rules_info())
         if u.path == "/api/news":
-            return self._send(200, APP.news_list(q))
+            return self._send(200, self.app.news_list(q))
         if u.path == "/api/mcp":
-            return self._send(200, APP.mcp_info())
+            return self._send(200, self.app.mcp_info())
         if u.path == "/api/ai":
-            return self._send(200, APP.ai_info())
+            return self._send(200, self.app.ai_info())
         if u.path == "/api/ui":
-            return self._send(200, APP.ui.get())
+            return self._send(200, self.app.ui.get())
         if u.path == "/api/ai/job":
-            return self._send(200, APP.ai_job_state(q))
+            return self._send(200, self.app.ai_job_state(q))
         if u.path == "/api/notes":
-            return self._send(200, APP.notes_list(q))
+            return self._send(200, self.app.notes_list(q))
         if u.path == "/api/notes/get":
-            return self._send(200, APP.notes_get(q))
+            return self._send(200, self.app.notes_get(q))
         if u.path == "/api/news/settings":
-            return self._send(200, APP.news_settings_info())
+            return self._send(200, self.app.news_settings_info())
         if u.path == "/api/calendar":
-            return self._send(200, APP.cal_view(q))
+            return self._send(200, self.app.cal_view(q))
         if u.path == "/api/watch":
-            return self._send(200, APP.watch_info())
+            return self._send(200, self.app.watch_info())
         if u.path == "/api/calendar/settings":
-            return self._send(200, APP.cal_settings_info())
+            return self._send(200, self.app.cal_settings_info())
         if u.path == "/api/calendar/ics":
-            data = APP.cal_ics()
+            data = self.app.cal_ics()
             if not data:
                 return self._send(404, {"error": "календарь ещё не создан — обновите сроки"})
             return self._send(200, data, "text/calendar; charset=utf-8",
                               {"Content-Disposition": 'attachment; filename="moodle_calendar.ics"'})
         if u.path == "/api/search":
-            return self._send(200, APP.search_query(q))
+            return self._send(200, self.app.search_query(q))
         if u.path == "/api/search/status":
-            return self._send(200, APP.search_info())
+            return self._send(200, self.app.search_info())
         if u.path == "/api/cover":
-            r = APP.cover(int(q.get("id", 0) or 0))
+            r = self.app.cover(int(q.get("id", 0) or 0))
             if not r:
                 return self._send(404, {"error": "no cover"})
             return self._send(200, r[0], r[1], {"Cache-Control": "max-age=86400"})
@@ -3550,44 +3764,47 @@ class Handler(BaseHTTPRequestHandler):
     def _do_post(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        if not self._authorized(q):
+        if not (self._authorized(q) or (u.path == "/api/quit" and self._launch_authorized(q))):
             return self._send(403, {"error": "forbidden"})
         p = u.path
         if p == "/api/bye":                  # окно закрывается (sendBeacon из pagehide): если оно не вернётся — выходим
-            APP.bye_at = time.monotonic()
+            self.app.bye_at = time.monotonic()
             return self._send(200, {"ok": True})
         if p == "/api/transfer/upload":      # большой файл — читаем потоком, не в память
             cats = [c for c in (q.get("cats") or "").split(",") if c]
-            return self._send(200, APP.transfer_upload(self.rfile, int(self.headers.get("Content-Length") or 0), cats,
+            return self._send(200, self.app.transfer_upload(self.rfile, int(self.headers.get("Content-Length") or 0), cats,
                                                        q.get("force") == "1"))
         if p == "/api/schedule/excel/upload":
-            return self._send(200, APP.excel_upload(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("name", "")))
+            return self._send(200, self.app.excel_upload(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("name", "")))
         if p == "/api/notes/attach":         # файл к заметке: тело — сам файл, номер заметки и имя — в адресе
-            return self._send(200, APP.notes_attach(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("id", ""), q.get("name", "")))
+            return self._send(200, self.app.notes_attach(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("id", ""), q.get("name", "")))
         if p == "/api/lk/import":
-            return self._send(200, APP.lk_import(self.rfile, int(self.headers.get("Content-Length") or 0)))
+            return self._send(200, self.app.lk_import(self.rfile, int(self.headers.get("Content-Length") or 0)))
         if p == "/api/schedule/import":
-            return self._send(200, APP.schedule_import(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("name", "")))
+            return self._send(200, self.app.schedule_import(self.rfile, int(self.headers.get("Content-Length") or 0), q.get("name", "")))
         b = self._body()
+        if p == "/api/accounts":
+            return self._send(200, account_action(self.app, b.get("action"), b.get("id")))
+        if p == "/api/calendar/page":
+            return self._send(200, self.app.cal_page())
         if p == "/api/moodle/check":
-            return self._send(200, APP.probe_moodle(manual=True))
+            return self._send(200, self.app.probe_moodle(manual=True))
         if p == "/api/login":
-            return self._send(200, APP.login(b.get("url", ""), b.get("username", ""), b.get("password", ""),
+            return self._send(200, self.app.login(b.get("url", ""), b.get("username", ""), b.get("password", ""),
                                              bool(b.get("remember")), b.get("cookie", "")))
         if p == "/api/logout":
-            APP.logout()
-            return self._send(200, {"ok": True})
+            return self._send(200, self.app.logout())
         if p == "/api/offline":
-            APP.go_offline(b.get("reason") or "без входа")
+            self.app.go_offline(b.get("reason") or "без входа")
             return self._send(200, {"ok": True})
         if p == "/api/relogin":
-            if APP.login_state == "offline":
-                APP.login_state, APP.client = "idle", None
+            if self.app.login_state == "offline":
+                self.app.login_state, self.app.client = "idle", None
             return self._send(200, {"ok": True})
         if p == "/api/refresh_courses":
-            if APP.client and APP.job_state == "idle":
+            if self.app.client and self.app.job_state == "idle":
                 try:
-                    APP.courses = APP.client.get_courses()
+                    self.app.courses = self.app.client.get_courses()
                 except Exception as e:
                     return self._send(200, {"ok": False, "error": mo.describe_error(e)})
             return self._send(200, {"ok": True})
@@ -3595,170 +3812,175 @@ class Handler(BaseHTTPRequestHandler):
             allowed = {"mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours", "quiet_hours_on",
                        "page_delay", "file_delay", "wait_minutes", "use_system_proxy", "original_names",
                        "index_in_mode2", "wait_for_server", "no_geo_check", "base_url", "android_wakelock", "keep_versions", "save_grades"}
-            with APP.lock:
+            with self.app.lock:
+                if self.app.settings.get("username") or self.app.settings.get("account_user_id"):
+                    allowed.discard("base_url")
+                if "out_dir" in b and (error := self.app.out_conflict(b["out_dir"])):
+                    return self._send(200, {"ok": False, "error": error})
                 for k, v in b.items():
                     if k in allowed:
-                        APP.settings[k] = v
-                if APP.settings.get("no_geo_check"):
-                    APP.geo = {"ip": None, "cc": None, "checked": False, "warning": "", "skipped": True}
-                if APP.settings.get("quiet_hours"):
+                        self.app.settings[k] = v
+                if self.app.settings.get("no_geo_check"):
+                    self.app.geo = {"ip": None, "cc": None, "checked": False, "warning": "", "skipped": True}
+                if self.app.settings.get("quiet_hours"):
                     try:
-                        mo.parse_hours(APP.settings["quiet_hours"])
+                        mo.parse_hours(self.app.settings["quiet_hours"])
                     except ValueError as e:
                         return self._send(200, {"ok": False, "error": str(e)})
-                APP.save_settings()
+                self.app.save_settings()
             if ANDROID and "android_wakelock" in b:
                 threading.Thread(target=android.wake_lock, args=(bool(b["android_wakelock"]),), daemon=True).start()
             return self._send(200, {"ok": True})
         if p == "/api/update/check":
-            return self._send(200, APP.update_check(True))
+            return self._send(200, self.app.update_check(True))
         if p == "/api/update/install":
-            return self._send(200, APP.update_install_start())
+            return self._send(200, self.app.update_install_start())
         if p == "/api/update/restart":
-            return self._send(200, APP.update_restart())
+            return self._send(200, self.app.update_restart())
         if p == "/api/update/settings":
-            return self._send(200, APP.update_settings(b))
+            return self._send(200, self.app.update_settings(b))
         if p == "/api/rules/save":
-            return self._send(200, APP.rules_save(b))
+            return self._send(200, self.app.rules_save(b))
         if p == "/api/mcp/settings":
-            return self._send(200, APP.mcp_settings_save(b))
+            return self._send(200, self.app.mcp_settings_save(b))
         if p == "/api/mcp/token":
-            return self._send(200, APP.mcp_token_action(b))
+            return self._send(200, self.app.mcp_token_action(b))
         if p == "/api/mcp/log_clear":
-            APP.mcp_log.clear()
+            self.app.mcp_log.clear()
             return self._send(200, {"ok": True})
         if p == "/api/ai/settings":
-            return self._send(200, APP.ai_settings_save(b))
+            return self._send(200, self.app.ai_settings_save(b))
         if p == "/api/ai/models":
-            return self._send(200, APP.ai_models(b))
+            return self._send(200, self.app.ai_models(b))
         if p == "/api/ai/test":
-            return self._send(200, APP.ai_test(b))
+            return self._send(200, self.app.ai_test(b))
         if p == "/api/ai/run":
-            return self._send(200, APP.ai_run(b))
+            return self._send(200, self.app.ai_run(b))
         if p == "/api/ai/cancel":
-            return self._send(200, APP.ai_cancel(b))
+            return self._send(200, self.app.ai_cancel(b))
         if p == "/api/notes/save":
-            return self._send(200, APP.notes_save(b))
+            return self._send(200, self.app.notes_save(b))
         if p == "/api/notes/delete":
-            return self._send(200, APP.notes_delete(b))
+            return self._send(200, self.app.notes_delete(b))
         if p == "/api/notes/restore":
-            return self._send(200, APP.notes_restore(b))
+            return self._send(200, self.app.notes_restore(b))
         if p == "/api/notes/pin":
-            return self._send(200, APP.notes_pin(b))
+            return self._send(200, self.app.notes_pin(b))
         if p == "/api/notes/detach":
-            return self._send(200, APP.notes_detach(b))
+            return self._send(200, self.app.notes_detach(b))
         if p == "/api/notes/delete_many":
-            return self._send(200, APP.notes_delete_many(b))
+            return self._send(200, self.app.notes_delete_many(b))
         if p == "/api/notes/restore_many":
-            return self._send(200, APP.notes_restore_many(b))
+            return self._send(200, self.app.notes_restore_many(b))
         if p == "/api/news/read":
-            return self._send(200, APP.news_read(b))
+            return self._send(200, self.app.news_read(b))
         if p == "/api/news/settings":
-            return self._send(200, APP.news_settings_save(b))
+            return self._send(200, self.app.news_settings_save(b))
         if p == "/api/news/test":
-            return self._send(200, APP.news_test(b))
+            return self._send(200, self.app.news_test(b))
         if p == "/api/calendar/done":
-            return self._send(200, APP.cal_done(b))
+            return self._send(200, self.app.cal_done(b))
         if p == "/api/calendar/settings":
-            return self._send(200, APP.cal_settings_save(b))
+            return self._send(200, self.app.cal_settings_save(b))
         if p == "/api/calendar/sync":
-            if APP.geo.get("warning") and not b.get("ignore_geo") and not APP.settings.get("no_geo_check"):
-                return self._send(200, {"ok": False, "geo": APP.geo["warning"]})
-            return self._send(200, APP.start_job({"kind": "calendar"}))
+            if self.app.geo.get("warning") and not b.get("ignore_geo") and not self.app.settings.get("no_geo_check"):
+                return self._send(200, {"ok": False, "geo": self.app.geo["warning"]})
+            return self._send(200, self.app.start_job({"kind": "calendar"}))
         if p == "/api/search/index":
-            return self._send(200, APP.search_start(bool(b.get("full"))))
+            return self._send(200, self.app.search_start(bool(b.get("full"))))
         if p == "/api/search/stop":
-            APP.search_ev.set()
+            self.app.search_ev.set()
             return self._send(200, {"ok": True})
         if p == "/api/search/settings":
-            return self._send(200, APP.search_settings_save(b))
+            return self._send(200, self.app.search_settings_save(b))
         if p == "/api/start":
             if b.get("course_ids") is not None:
-                APP.settings["course_ids"] = b["course_ids"]
-                APP.save_settings()
-            if APP.geo.get("warning") and not b.get("ignore_geo") and not APP.settings.get("no_geo_check"):
-                return self._send(200, {"ok": False, "geo": APP.geo["warning"]})
-            return self._send(200, APP.request_download({"sync": bool(b.get("sync")), "course_ids": b.get("course_ids"),
+                self.app.settings["course_ids"] = b["course_ids"]
+                self.app.save_settings()
+            if self.app.geo.get("warning") and not b.get("ignore_geo") and not self.app.settings.get("no_geo_check"):
+                return self._send(200, {"ok": False, "geo": self.app.geo["warning"]})
+            return self._send(200, self.app.request_download({"sync": bool(b.get("sync")), "course_ids": b.get("course_ids"),
                                                   "wait_for_server": bool(b.get("wait_for_server"))}))
         if p == "/api/ui":
-            return self._send(200, APP.ui.update(b))
+            return self._send(200, self.app.ui.update(b))
         if p == "/api/settings/reset":
-            return self._send(200, APP.settings_reset(b))
+            return self._send(200, self.app.settings_reset(b))
         if p == "/api/schedule/save":
             for k in ("schedule_group", "schedule_sources", "schedule_urls", "schedule_pdf", "schedule_auto", "schedule_auto_range"):
                 if k in b:
-                    APP.settings[k] = b[k]
+                    self.app.settings[k] = b[k]
             if "schedule_group" in b:     # можно писать по-русски, как на сайте, — храним код из адреса
-                APP.settings["schedule_group"] = sched.resolve_group(str(b["schedule_group"] or "")) if b["schedule_group"] else ""
-            APP.save_settings()
+                self.app.settings["schedule_group"] = sched.resolve_group(str(b["schedule_group"] or "")) if b["schedule_group"] else ""
+                self.app._cal_badge_at = -99.0
+            self.app.save_settings()
             if b.get("start"):
-                if not APP.own_group():
+                if not self.app.own_group():
                     return self._send(200, {"ok": False, "need_group": True, "error": "сначала выберите свою группу (блок «Группа и источники»)"})
-                return self._send(200, APP.start_job({"kind": "schedule", "range": b.get("range", "2weeks"),
+                return self._send(200, self.app.start_job({"kind": "schedule", "range": b.get("range", "2weeks"),
                                                       "from": b.get("from"), "to": b.get("to")}))
             return self._send(200, {"ok": True})
         if p == "/api/schedule/other/save":
-            return self._send(200, APP.other_save(b))
+            return self._send(200, self.app.other_save(b))
         if p == "/api/schedule/other/refresh":
-            return self._send(200, APP.other_refresh(b))
+            return self._send(200, self.app.other_refresh(b))
         if p == "/api/schedule/other/flags":
-            return self._send(200, APP.other_flags(b))
+            return self._send(200, self.app.other_flags(b))
         if p == "/api/schedule/other/delete":
-            return self._send(200, APP.other_delete(b))
+            return self._send(200, self.app.other_delete(b))
         if p == "/api/schedule/profile/use":
-            return self._send(200, APP.profile_use(b))
+            return self._send(200, self.app.profile_use(b))
         if p == "/api/schedule/share":
-            return self._send(200, APP.schedule_share(b))
+            return self._send(200, self.app.schedule_share(b))
         if p == "/api/schedule/excel/choose":
-            return self._send(200, APP.excel_choose(b))
+            return self._send(200, self.app.excel_choose(b))
         if p == "/api/schedule/excel/auto":
-            return self._send(200, APP.excel_auto())
+            return self._send(200, self.app.excel_auto())
         if p == "/api/transfer/serve":
-            return self._send(200, APP.transfer_serve(b.get("cats") or [], b.get("ip")))
+            return self._send(200, self.app.transfer_serve(b.get("cats") or [], b.get("ip")))
         if p == "/api/transfer/stop":
-            return self._send(200, APP.transfer_stop())
+            return self._send(200, self.app.transfer_stop())
         if p in ("/api/transfer/export", "/api/transfer/pull"):
             if p.endswith("export") and not b.get("cats"):
                 return self._send(200, {"ok": False, "error": "отметьте, что переносить"})
-            return self._send(200, APP.start_job({"kind": "transfer", "action": p.rsplit("/", 1)[1], "cats": b.get("cats") or [],
+            return self._send(200, self.app.start_job({"kind": "transfer", "action": p.rsplit("/", 1)[1], "cats": b.get("cats") or [],
                                                   "address": b.get("address") or "", "force": bool(b.get("force"))}))
         if p == "/api/lk/refresh":
-            return self._send(200, APP.lk_refresh(b.get("password") or None, b.get("username") or None))
+            return self._send(200, self.app.lk_refresh(b.get("password") or None, b.get("username") or None))
         if p == "/api/lk/clear":
-            return self._send(200, APP.lk_clear())
+            return self._send(200, self.app.lk_clear())
         if p == "/api/oldver/delete":
-            return self._send(200, APP.oldver_delete(b.get("ids")))
+            return self._send(200, self.app.oldver_delete(b.get("ids")))
         if p == "/api/electives/refresh":
             for k in ("electives_url", "electives_watch", "electives_watch_hours"):
                 if k in b:
-                    APP.settings[k] = b[k]
-            APP.save_settings()
+                    self.app.settings[k] = b[k]
+            self.app.save_settings()
             if b.get("settings_only"):
-                return self._send(200, {"ok": True, "state": APP.electives_state()})
-            return self._send(200, APP.electives_refresh(b.get("password") or None, b.get("username") or None))
+                return self._send(200, {"ok": True, "state": self.app.electives_state()})
+            return self._send(200, self.app.electives_refresh(b.get("password") or None, b.get("username") or None))
         if p == "/api/reader":
-            return self._send(200, APP.reader_page(b.get("url", ""), bool(b.get("live"))))
+            return self._send(200, self.app.reader_page(b.get("url", ""), bool(b.get("live"))))
         if p == "/api/electives/cancel":
-            return self._send(200, APP.electives_cancel())
+            return self._send(200, self.app.electives_cancel())
         if p == "/api/electives/choose":
-            return self._send(200, APP.electives_choose(b.get("block"), b.get("primary") or [], b.get("backup") or [],
+            return self._send(200, self.app.electives_choose(b.get("block"), b.get("primary") or [], b.get("backup") or [],
                                                         b.get("password") or None, b.get("username") or None))
         if p == "/api/electives/register":
-            return self._send(200, APP.electives_register(b.get("event"), b.get("password") or None, b.get("username") or None))
+            return self._send(200, self.app.electives_register(b.get("event"), b.get("password") or None, b.get("username") or None))
         if p == "/api/electives/retract":
-            return self._send(200, APP.electives_retract(b.get("reg"), b.get("password") or None, b.get("username") or None))
+            return self._send(200, self.app.electives_retract(b.get("reg"), b.get("password") or None, b.get("username") or None))
         if p == "/api/electives/snapshot":
-            return self._send(200, APP.electives_snapshot(b.get("password") or None, b.get("username") or None))
+            return self._send(200, self.app.electives_snapshot(b.get("password") or None, b.get("username") or None))
         if p == "/api/electives/act":
-            return self._send(200, APP.electives_act(b.get("id", ""), b.get("password") or None, b.get("username") or None))
+            return self._send(200, self.app.electives_act(b.get("id", ""), b.get("password") or None, b.get("username") or None))
         if p == "/api/android/action":
-            return self._send(200, APP.android_action(str(b.get("name", ""))))
+            return self._send(200, self.app.android_action(str(b.get("name", ""))))
         if p == "/api/folders":
-            return self._send(200, APP.folders_list(b.get("path", "")))
+            return self._send(200, self.app.folders_list(b.get("path", "")))
         if p == "/api/folders/new":
-            return self._send(200, APP.folders_new(b.get("parent", ""), b.get("name", "")))
+            return self._send(200, self.app.folders_new(b.get("parent", ""), b.get("name", "")))
         if p == "/api/folders/use":
-            return self._send(200, APP.folders_use(b.get("path", "")))
+            return self._send(200, self.app.folders_use(b.get("path", "")))
         if p == "/api/open_url":
             url = b.get("url", "")
             if not url.startswith(("http://", "https://")):
@@ -3769,20 +3991,20 @@ class Handler(BaseHTTPRequestHandler):
                 webbrowser.open(url)
             return self._send(200, {"ok": True})
         if p == "/api/disarm":
-            APP.stop_downloads(disarm=True)
+            self.app.stop_downloads(disarm=True)
             return self._send(200, {"ok": True})
         if p == "/api/stop":
-            APP.stop_downloads()
+            self.app.stop_downloads()
             return self._send(200, {"ok": True})
         if p in ("/api/pause", "/api/resume", "/api/skip"):
-            c = APP.control
+            c = self.app.control
             if c:
                 {"/api/pause": c.pause, "/api/resume": c.resume, "/api/skip": c.skip_current}[p]()
             return self._send(200, {"ok": True})
         if p == "/api/geo":
-            return self._send(200, APP.check_geo())
+            return self._send(200, self.app.check_geo())
         if p == "/api/open":
-            out = Path(APP.settings.get("out_dir") or mo.DEFAULT_OUT)
+            out = Path(self.app.settings.get("out_dir") or self.app.default_out)
             rel = b.get("path", "")
             target = out / rel if rel else out
             if not inside(out, target) and target != out:
@@ -3800,15 +4022,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "error": str(e)})
             return self._send(200, {"ok": True})
         if p == "/api/watch/settings":
-            return self._send(200, APP.watch_save(b.get("cfg") or {}))
+            return self._send(200, self.app.watch_save(b.get("cfg") or {}))
         if p == "/api/watch/audit":
-            return self._send(200, APP.watch_audit())
+            return self._send(200, self.app.watch_audit())
         if p == "/api/watch/run":
-            return self._send(200, APP.auto_run())
+            return self._send(200, self.app.auto_run())
         if p == "/api/watch/autostart":
-            return self._send(200, APP.autostart_set(bool(b.get("enabled"))))
+            return self._send(200, self.app.autostart_set(bool(b.get("enabled"))))
         if p == "/api/data/seen":
-            datadir.mark_seen(mo.DATA_DIR)
+            datadir.mark_seen(self.app.data_dir)
             return self._send(200, {"ok": True})
         if p == "/api/data/import":
             path = (b.get("path") or "").strip() or pick_folder(str(mo.APP_DIR.parent), "Папка прежней версии (с .moodle_offline)")
@@ -3816,53 +4038,55 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "error": no_picker_text()})
             if not path:
                 return self._send(200, {"ok": False, "cancelled": True})
-            return self._send(200, APP.data_import(path))
+            return self._send(200, self.app.data_import(path))
         if p == "/api/pick_folder":
-            path = pick_folder(APP.settings.get("out_dir", ""))
+            path = pick_folder(self.app.settings.get("out_dir", ""))
             if path:
-                APP.settings["out_dir"] = path
-                APP.save_settings()
+                if error := self.app.out_conflict(path):
+                    return self._send(200, {"ok": False, "error": error})
+                self.app.settings["out_dir"] = path
+                self.app.save_settings()
             return self._send(200, {"ok": bool(path), "path": path or "", **({"error": no_picker_text()} if path is None else {})})
         if p == "/api/schedule":
-            return self._send(200, APP.schedule(bool(b.get("enabled")), b.get("time", "03:00")))
+            return self._send(200, self.app.schedule(bool(b.get("enabled")), b.get("time", "03:00")))
         if p == "/api/restart":
-            return self._send(200, APP.restart())
+            return self._send(200, self.app.restart())
         if p == "/api/quit":
-            if APP.control:
-                APP.control.stop()
+            if self.app.control:
+                self.app.control.stop()
             if b.get("why") == "replaced":
                 # просит новая версия: окну нужно успеть увидеть «closing» и закрыться само, потом уже выключаем сервер
-                APP.closing = "replaced"
-                threading.Timer(CLOSE_GRACE, APP.shutdown.set).start()
+                self.app.closing = "replaced"
+                threading.Timer(CLOSE_GRACE, self.app.shutdown.set).start()
             else:
-                APP.shutdown.set()
+                self.app.shutdown.set()
             return self._send(200, {"ok": True})
         return self._send(404, {"error": "not found"})
 
     def state(self, since, dsince=None):
-        APP.note_poll()
-        snap = APP.rep.snapshot(since, dsince)
-        st = APP.settings
+        self.app.note_poll()
+        snap = self.app.rep.snapshot(since, dsince)
+        st = self.app.settings
         return {
-            "version": mo.VERSION, "closing": APP.closing, "closing_why": APP.closing_why, "can_restart": not ANDROID,
-            "login": {"state": APP.login_state, "error": APP.login_error, "user": APP.user_name,
-                      "base": APP.client.base if APP.client else st.get("base_url"), "username": st.get("username", ""),
-                      "remember": bool(st.get("remember", True)), "can_encrypt": APP.vault.can_encrypt,
-                      "offline": APP.offline if APP.login_state == "offline" else None,
-                      "has_cache": APP.OFFLINE_FILE.exists()},
-            "net": {**APP.net, "checking": APP.probe_lock.locked()}, "geo": APP.geo,
-            "job": {**APP.download_queue_info(), "kind": APP.job_kind,
-                    "started": APP.job_started, "result": APP.last_result, **snap},
+            "version": mo.VERSION, "closing": self.app.closing, "closing_why": self.app.closing_why, "can_restart": not ANDROID,
+            "login": {"state": self.app.login_state, "error": self.app.login_error, "user": self.app.user_name,
+                      "base": self.app.client.base if self.app.client else st.get("base_url"), "username": st.get("username", ""),
+                      "remember": bool(st.get("remember", True)), "can_encrypt": self.app.vault.can_encrypt,
+                      "offline": self.app.offline if self.app.login_state == "offline" else None,
+                      "has_cache": self.app.OFFLINE_FILE.exists()},
+            "net": {**self.app.net, "checking": self.app.probe_lock.locked()}, "geo": self.app.geo,
+            "job": {**self.app.download_queue_info(), "kind": self.app.job_kind,
+                    "started": self.app.job_started, "result": self.app.last_result, **snap},
             "settings": {**{k: st.get(k) for k in ("mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours",
                                                    "quiet_hours_on", "schedule_on", "schedule_time", "wait_for_server",
                                                    "use_system_proxy", "original_names", "index_in_mode2", "no_geo_check", "android_wakelock")},
                          "keep_versions": bool(st.get("keep_versions", True)), "save_grades": bool(st.get("save_grades", True))},
-            "platform": os.name, "system": "android" if ANDROID else desktop.system(), "android": ANDROID, "android_info": APP.android_info() if ANDROID else None, "browser_pdf": bool(mo.find_browser()),
-            "news_unread": APP.news_unread(),
-            "update": APP.update_brief(),
-            "cal_badge": APP.cal_badge(),
-            "search": APP.search_progress(),
-            "data": APP.data_info(),
+            "platform": os.name, "system": "android" if ANDROID else desktop.system(), "android": ANDROID, "android_info": self.app.android_info() if ANDROID else None, "browser_pdf": bool(mo.find_browser()),
+            "news_unread": self.app.news_unread(),
+            "update": self.app.update_brief(),
+            "cal_badge": self.app.cal_badge(),
+            "search": self.app.search_progress(),
+            "data": self.app.data_info(),
         }
 
 
@@ -3899,15 +4123,21 @@ def running_instance():
     info = mo.DATA_DIR / "gui.json"
     try:
         d = json.loads(info.read_text(encoding="utf-8"))
+        token = d.get("launch_token") or d["token"]
         import urllib.request
-        with urllib.request.urlopen(f"http://127.0.0.1:{d['port']}/api/ping?t={d['token']}", timeout=2) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{d['port']}/api/ping?t={token}", timeout=2) as r:
             j = json.loads(r.read())
         if j.get("ok"):
-            return {"url": f"http://127.0.0.1:{d['port']}/?t={d['token']}", "port": d["port"], "token": d["token"],
+            return {"url": f"http://127.0.0.1:{d['port']}/?t={token}", "port": d["port"], "token": token,
                     "version": j.get("version"), "pid": j.get("pid") or d.get("pid")}
     except Exception:
         return None
     return None
+
+
+def write_instance_info(app):
+    mo.write_text_atomic(mo.DATA_DIR / "gui.json", json.dumps({
+        "port": app.server_port, "token": app.token, "launch_token": LAUNCH_TOKEN, "pid": os.getpid()}))
 
 
 def existing_instance():
@@ -3989,7 +4219,7 @@ def hand_off(old: dict, timeout: float = 75.0) -> bool:
 
 
 def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
-    global APP
+    global APP, LAUNCH_TOKEN
     mo.ensure_console_utf8()
     mo.load_env()
     migrated = mo.prepare_data_dir()
@@ -4012,24 +4242,21 @@ def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
             return 1
     if getattr(sys, "frozen", False):
         updater.cleanup_later(os.path.abspath(sys.executable))  # остатки обновления рядом с программой (прежний файл, недокачанное); с повторами: прежний процесс ещё завершается
-    APP = App()
+    accounts = Accounts(mo.DATA_DIR, mo.DEFAULT_OUT)
+    APP = make_account_app(accounts, accounts.data["active"])
+    LAUNCH_TOKEN = secrets.token_urlsafe(18)
     if migrated:
         APP.rep.log(f"Данные прошлой версии перенесены из {migrated['from']} (файлов: {migrated['files']}). Старая папка осталась как была.")
     srv = QuickHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     port = srv.server_address[1]
-    url = f"http://127.0.0.1:{port}/?t={APP.token}"
-    mo.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    (mo.DATA_DIR / "gui.json").write_text(json.dumps({"port": port, "token": APP.token, "pid": os.getpid()}), encoding="utf-8")
+    url = f"http://127.0.0.1:{port}/?t={LAUNCH_TOKEN}"
+    APP.server_port = port
+    write_instance_info(APP)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    threading.Thread(target=APP.heartbeat_loop, daemon=True).start()
-    threading.Thread(target=lambda: APP.mcp_apply(wait=15.0 if restart else 5.0), daemon=True).start()
-    if not APP.settings.get("no_geo_check"):
-        threading.Thread(target=APP.check_geo, daemon=True).start()
-    threading.Thread(target=APP.try_saved_login, daemon=True).start()
-    threading.Thread(target=APP.repair_schedule, daemon=True).start()
     if keep_running:
         APP.keep_running = True
+    start_account_workers(APP, restart)
     if on_ready:
         on_ready(url)         # приложение .apk получает адрес окна (ключ доступа в журнал не пишем)
     if android.is_apk():
@@ -4050,8 +4277,11 @@ def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
     if not no_window:
         open_window(url)
     try:
-        while not APP.shutdown.wait(1):
-            pass
+        while True:
+            APP.shutdown.wait(1)
+            with ACCOUNT_LOCK:
+                if APP.shutdown.is_set():
+                    break
     except KeyboardInterrupt:
         if APP.control:
             APP.control.stop()

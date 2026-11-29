@@ -481,7 +481,7 @@ def _item(e: dict, store: Store, now: float, cfg: dict) -> dict:
 
 
 def view(store: Store, lessons: list, cfg: dict, now: float, *, days=14, show="all", course=0, with_done=None,
-         with_gone=False) -> dict:
+         with_gone=False, group="") -> dict:
     """Всё, что нужно показать: просроченное, затем дни по порядку (сроки и пары вперемешку), счётчики, список курсов."""
     show = show if show in SHOW else "all"
     with_done = (not cfg["hide_done"]) if with_done is None else with_done
@@ -489,7 +489,8 @@ def view(store: Store, lessons: list, cfg: dict, now: float, *, days=14, show="a
     last = today + timedelta(days=max(1, int(days)))
     back = now - cfg["days_back"] * 86400
     deadlines, courses = [], {}
-    for e in store.events.values():
+    events = news.for_group(list(store.events.values()), group)
+    for e in events:
         if e.get("kind") not in cfg["kinds"] or e.get("course_id") in cfg["exclude_courses"]:
             continue
         it = _item(e, store, now, cfg)
@@ -537,7 +538,7 @@ def view(store: Store, lessons: list, cfg: dict, now: float, *, days=14, show="a
     return {"now": int(now), "overdue": shown_overdue, "days": day_list, "counts": counts,
             "courses": sorted(courses.values(), key=lambda c: c["name"].lower()),
             "sync": dict(store.sync), "empty": not (shown_overdue or day_list),
-            "gone": sum(1 for e in store.events.values() if e.get("gone") and e["kind"] in cfg["kinds"])}
+            "gone": sum(1 for e in events if e.get("gone") and e["kind"] in cfg["kinds"])}
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -570,7 +571,7 @@ def change_events(changes: dict, now: float, cfg: dict, *, announce_new=True) ->
     return out
 
 
-def soon_events(store: Store, cfg: dict, now: float, *, mark=True) -> list[dict]:
+def soon_events(store: Store, cfg: dict, now: float, *, mark=True, group="") -> list[dict]:
     """Сроки, до которых осталось меньше одного из порогов напоминания (по умолчанию сутки и 3 часа). Каждый порог — один раз."""
     if not cfg["notify"] or not cfg["remind"]:
         return []
@@ -579,7 +580,7 @@ def soon_events(store: Store, cfg: dict, now: float, *, mark=True) -> list[dict]
     with store.lock:
         store.refresh()
         changed = False
-        for e in sorted(store.data["events"].values(), key=lambda x: x["due"]):
+        for e in sorted(news.for_group(list(store.data["events"].values()), group), key=lambda x: x["due"]):
             if (e.get("kind") != "deadline" or e.get("gone") or e["id"] in store.data["done"]
                     or e.get("course_id") in cfg["exclude_courses"] or e["due"] <= now):
                 continue
@@ -684,14 +685,14 @@ def lesson_vevent(le: dict, cfg: dict, stamp: str) -> list[str]:
     return lines
 
 
-def render_ics(store: Store, lessons: list, cfg: dict, now: float) -> tuple[str, dict]:
+def render_ics(store: Store, lessons: list, cfg: dict, now: float, *, group="") -> tuple[str, dict]:
     """Общий календарь. → (текст .ics, сколько чего внутри)."""
     stamp = _utc(now)
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{PRODID}", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
              "X-WR-CALNAME:Moodle Offline: сроки и пары", "X-WR-TIMEZONE:Europe/Moscow"]
     n_dl = n_ls = 0
     back = now - cfg["days_back"] * 86400
-    for e in sorted(store.events.values(), key=lambda x: x["due"]):
+    for e in sorted(news.for_group(list(store.events.values()), group), key=lambda x: x["due"]):
         if (e.get("kind") not in cfg["kinds"] or e.get("course_id") in cfg["exclude_courses"] or e.get("gone")
                 or e["id"] in store.done or e["due"] < back):
             continue
@@ -809,14 +810,14 @@ def render_page(v: dict, cfg: dict, generated: str) -> str:
 # ════════════════════════════════════════════════════════════════════════════
 #  ЗАПИСЬ ФАЙЛОВ И КОНСОЛЬ
 # ════════════════════════════════════════════════════════════════════════════
-def write_outputs(out_dir: Path, store: Store, cfg: dict, now: float | None = None) -> dict:
+def write_outputs(out_dir: Path, store: Store, cfg: dict, now: float | None = None, *, group="") -> dict:
     """Пересобирает Календарь/moodle_calendar.ics и Календарь/index.html. → {"ics": путь, "page": путь, "deadlines": n, "lessons": n}"""
     now = now or time.time()
     root = Path(out_dir) / CALENDAR_DIR
     lessons = load_lessons(out_dir) if cfg["lessons"] else []
-    text, cnt = render_ics(store, lessons, cfg, now)
+    text, cnt = render_ics(store, lessons, cfg, now, group=group)
     _atomic_write(root / ICS_FILE, text)
-    v = view(store, lessons, cfg, now, days=30, show="all", with_done=True, with_gone=False)
+    v = view(store, lessons, cfg, now, days=30, show="all", with_done=True, with_gone=False, group=group)
     _atomic_write(root / PAGE_FILE, render_page(v, cfg, f"{msk(now):%d.%m.%Y %H:%M}"))
     return {"ics": str(root / ICS_FILE), "page": str(root / PAGE_FILE), **cnt}
 
