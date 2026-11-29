@@ -354,6 +354,7 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 .lecture-viewport iframe{width:100%;min-height:0;display:block}
 .lecture-viewport.scaled iframe{flex:none}
 #mLectureZoom{min-width:45px;text-align:center;font-variant-numeric:tabular-nums}
+#mLectureTools .pdf-controls{justify-content:center;flex-wrap:wrap}
 .pdf-preview,.office-preview{flex:1;min-height:0;display:flex;flex-direction:column}
 #mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
@@ -1811,6 +1812,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
     <div class="pdf-controls" role="group" aria-label="Скачать лекцию">
       <button class="btn primary" id="mLecturePdf">Скачать PDF</button><button class="btn" id="mLectureHtml">Скачать HTML</button>
+      <a class="btn hidden" id="mLecturePrint" target="_blank" rel="noopener noreferrer">Сохранить через печать</a>
     </div>
     <span id="mLectureStatus" role="status"></span>
   </div>
@@ -3462,6 +3464,10 @@ function setLecture(info){
   lectureZoom = null;
   $("#mLectureTools").classList.toggle("hidden", !info);
   $("#mLecturePdf").classList.toggle("hidden", !info?.pdf);
+  const print = $("#mLecturePrint");
+  print.classList.toggle("hidden", !info || info.pdf || ANDROID);
+  if (info) print.href = "/api/lecture/export?" + new URLSearchParams({path: mPath, format: "print", t: T});
+  else print.removeAttribute("href");
   $("#mLectureHtml").textContent = IS_APK() ? "Поделиться HTML" : "Скачать HTML";
   $("#mLectureStatus").textContent = "";
   $("#mLecturePdf").disabled = $("#mLectureHtml").disabled = false;
@@ -3521,7 +3527,10 @@ async function downloadLecture(format){
     }
     setTimeout(() => URL.revokeObjectURL(blob), 1000);
   } catch (e) {
-    if (id === lectureRevision) status.textContent = e.message || "Не удалось скачать лекцию.";
+    if (id === lectureRevision) {
+      status.textContent = e.message || "Не удалось скачать лекцию.";
+      if (format === "pdf") $("#mLecturePrint").classList.remove("hidden");
+    }
   } finally {
     if (id === lectureRevision) $("#mLecturePdf").disabled = $("#mLectureHtml").disabled = false;
   }

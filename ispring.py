@@ -1,5 +1,6 @@
 """Static export of saved iSpring HTML5 slides, without running the package's scripts."""
 import base64
+import hashlib
 import html
 import mimetypes
 import re
@@ -71,7 +72,7 @@ def _unescape(match):
     return {"n": "\n", "r": "\r", "t": "\t"}.get(match[3], match[3])
 
 
-def printable(lecture):
+def printable(lecture, *, print_button=False):
     """Create a self-contained document with one slide per printed page."""
     data = lecture.data
     if data.resolve() != data or not data.is_dir():
@@ -152,12 +153,22 @@ def printable(lecture):
     css = re.sub(r"</style", "", css, flags=re.I)
     title = html.escape(lecture.player.parent.parent.name)
     body = "".join(f'<section class="mo-slide">{markup}</section>' for markup, _, _ in pages)
+    script_policy = ""
+    if print_button:
+        script = 'document.getElementById("mo-print").addEventListener("click", () => window.print());'
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        script_policy = f"; script-src 'sha256-{digest}'"
+        body = ('<header class="mo-print-bar"><button id="mo-print">Печать / Сохранить в PDF</button>'
+                '<span>В окне печати выберите «Сохранить в PDF».</span></header>'
+                + body + f"<script>{script}</script>")
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'{script_policy}">
 <title>{title}</title><style>
 @page {{size:{width}px {height}px;margin:0}}
 body{{margin:0;background:#e6e8eb}} .mo-slide{{position:relative;width:{width}px;height:{height}px;overflow:hidden;background:white;margin:0 auto 12px;break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 .mo-slide:last-child{{break-after:auto}} .mo-slide *{{position:absolute;transform-origin:0 0}}
 .mo-slide .slide{{white-space:nowrap;font-size:0}} .mo-slide .relpos{{position:relative!important;vertical-align:top}}
-@media print{{.mo-slide{{margin:0}}}} {css}
+.mo-print-bar{{position:sticky;top:0;z-index:1;display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:12px;background:#fff;font:14px system-ui,sans-serif}}
+.mo-print-bar button{{padding:8px 12px;cursor:pointer}}
+@media print{{.mo-slide{{margin:0}}.mo-print-bar{{display:none}}}} {css}
 </style></head><body>{body}</body></html>""".encode("utf-8", errors="replace")
