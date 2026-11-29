@@ -358,6 +358,15 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 #mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
 .pdf-tools .pdf-controls{display:flex;align-items:center;gap:8px}
+.preview-jump{display:flex;align-items:center;gap:6px;margin:0}
+.preview-jump label{display:flex;align-items:center;gap:6px}
+.preview-jump .txt{width:4.2em;text-align:center;padding:0 4px;font-variant-numeric:tabular-nums}
+@media (max-width:400px){
+  #mPdfJump,#mOfficeJump,.preview-jump label{gap:4px}
+  #mPdfJump .txt,#mOfficeJump .txt{width:3.3em}
+  #mPdfJump .btn,#mOfficeJump .btn{padding:0 8px}
+  #mPdfPrev,#mPdfNext,#mOfficePrev,#mOfficeNext{padding:0 8px}
+}
 #mPdfZoomValue{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 .pdf-content{position:relative;flex:1;min-height:0;overflow:auto;text-align:center;background:var(--bg);padding:12px}
 .pdf-content img{display:block;width:min(100%,900px);height:auto;margin:0 auto;background:#fff;box-shadow:var(--shadow)}
@@ -1785,13 +1794,29 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="lecture-viewport" id="mFrameView"><iframe id="mFrame" title="Содержимое файла"></iframe></div>
   <div id="mPdf" class="pdf-preview hidden">
     <div id="mPdfTools" class="pdf-tools hidden">
-      <div class="pdf-controls" role="group" aria-label="Страницы PDF"><button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button><span id="mPdfCount" aria-live="polite"></span><button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button></div>
+      <div class="pdf-controls" role="group" aria-label="Страницы PDF">
+        <button class="btn" id="mPdfPrev" aria-label="Предыдущая страница">‹</button>
+        <form class="preview-jump" id="mPdfJump">
+          <label><span>Страница</span><input class="txt" id="mPdfNumber" inputmode="numeric" autocomplete="off" aria-label="Номер страницы PDF"></label>
+          <span id="mPdfCount"></span><button class="btn" type="submit">Перейти</button>
+        </form>
+        <button class="btn" id="mPdfNext" aria-label="Следующая страница">›</button>
+      </div>
       <div class="pdf-controls" role="group" aria-label="Масштаб PDF"><button class="btn" id="mPdfZoomOut" aria-label="Уменьшить масштаб">−</button><output id="mPdfZoomValue" aria-live="polite">100%</output><button class="btn" id="mPdfZoomIn" aria-label="Увеличить масштаб">+</button><button class="btn" id="mPdfFit">Вписать страницу</button></div>
     </div>
     <div class="pdf-content" id="mPdfContent"><p id="mPdfStatus" role="status"></p><img id="mPdfImage" class="hidden" alt=""></div>
   </div>
   <div id="mOffice" class="office-preview hidden">
-    <div class="pdf-tools"><span id="mOfficeLayout">Упрощённый просмотр</span><div id="mOfficeNavigation" class="pdf-controls hidden" role="group" aria-label="Страницы документа"><button class="btn" id="mOfficePrev" aria-label="Назад">‹</button><span id="mOfficeCount" aria-live="polite"></span><button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button></div></div>
+    <div class="pdf-tools"><span id="mOfficeLayout">Упрощённый просмотр</span>
+      <div id="mOfficeNavigation" class="pdf-controls hidden" role="group" aria-label="Страницы документа">
+        <button class="btn" id="mOfficePrev" aria-label="Назад">‹</button>
+        <form class="preview-jump" id="mOfficeJump">
+          <label><span id="mOfficeUnit">Страница</span><input class="txt" id="mOfficeNumber" inputmode="numeric" autocomplete="off"></label>
+          <span id="mOfficeCount"></span><button class="btn" type="submit">Перейти</button>
+        </form>
+        <button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button>
+      </div>
+    </div>
     <p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe>
   </div>
 </div></div>
@@ -3178,6 +3203,27 @@ function clearPdfPage(){
   pdfImageUrl = "";
   $("#mPdfImage").classList.add("hidden"); $("#mPdfImage").removeAttribute("src");
 }
+function bindPreviewJump(prefix, navigate, total){
+  const input = $(`#${prefix}Number`);
+  input.oninput = () => input.setCustomValidity("");
+  input.onfocus = () => input.select();
+  $(`#${prefix}Jump`).onsubmit = event => {
+    event.preventDefault();
+    const value = input.value.trim(), number = Number(value), last = total();
+    if (!/^\d+$/.test(value) || number < 1 || number > last) {
+      input.setCustomValidity(`Введите номер от 1 до ${last}.`);
+      input.reportValidity();
+      return;
+    }
+    navigate(number);
+  };
+}
+function showPreviewPosition(prefix, number, total){
+  const input = $(`#${prefix}Number`);
+  input.setCustomValidity("");
+  input.value = String(number);
+  $(`#${prefix}Count`).textContent = `из ${total}`;
+}
 async function loadPdfPage(number){
   clearPdfPage();
   const request = pdfRequest = new AbortController();
@@ -3196,7 +3242,7 @@ async function loadPdfPage(number){
     await image.decode();
     if (request.signal.aborted) return;
     image.classList.remove("hidden"); status.classList.add("hidden");
-    $("#mPdfCount").textContent = `Страница ${pdfPage} из ${pdfTotal}`;
+    showPreviewPosition("mPdf", pdfPage, pdfTotal);
     $("#mPdfTools").classList.remove("hidden");
     sizePdfImage(); $("#mPdfContent").scrollTop = 0;
   } catch (e) {
@@ -3210,6 +3256,7 @@ async function loadPdfPage(number){
 }
 $("#mPdfPrev").onclick = () => loadPdfPage(pdfPage - 1);
 $("#mPdfNext").onclick = () => loadPdfPage(pdfPage + 1);
+bindPreviewJump("mPdf", loadPdfPage, () => pdfTotal);
 function clearOfficePage(){
   officeRequest?.abort(); officeRequest = null;
   const frame = $("#mOfficeFrame");
@@ -3232,7 +3279,8 @@ async function loadOfficePage(number){
     officeTotal = Number(response.headers.get("X-Preview-Pages"));
     $("#mOfficeLayout").textContent = response.headers.get("X-Preview-Layout") === "powerpoint" ? "PowerPoint" : "Упрощённый просмотр";
     frame.srcdoc = html; frame.classList.remove("hidden"); status.classList.add("hidden");
-    $("#mOfficeCount").textContent = `${OFFICE_FORMATS[officeFormat(path)]} ${officePage} из ${officeTotal}`;
+    $("#mOfficeUnit").textContent = OFFICE_FORMATS[officeFormat(path)];
+    showPreviewPosition("mOffice", officePage, officeTotal);
     $("#mOfficeNavigation").classList.toggle("hidden", officeTotal <= 1);
   } catch (e) {
     if (!request.signal.aborted) status.textContent = (e.message && e.message !== "Failed to fetch") ? e.message : "Не удалось открыть документ";
@@ -3242,6 +3290,7 @@ async function loadOfficePage(number){
 }
 $("#mOfficePrev").onclick = () => loadOfficePage(officePage - 1);
 $("#mOfficeNext").onclick = () => loadOfficePage(officePage + 1);
+bindPreviewJump("mOffice", loadOfficePage, () => officeTotal);
 let lecture = null, lectureZoom = null, lectureRevision = 0;
 function setLecture(info){
   lecture = info;
