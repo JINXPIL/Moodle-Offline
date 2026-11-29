@@ -307,6 +307,7 @@ class App:
         self.accounts, self.account_id = accounts, account_id
         self.auth_lock = threading.Lock()
         self.requests_in_flight = 0
+        self.server_port = None
         self.lock = threading.RLock()
         self.vault = mo.Vault(data_dir)
         self.settings = self.vault.load_settings()
@@ -3404,6 +3405,12 @@ def change_account(app, registry, ids, active, action, account):
         return {"ok": True}
     replacement.keep_running = app.keep_running
     replacement.window_seen = app.window_seen
+    replacement.server_port = app.server_port
+    if replacement.server_port is not None:
+        try:
+            write_instance_info(replacement)
+        except OSError as e:
+            replacement.rep.log(f"Не удалось обновить gui.json: {mo.describe_error(e)}", "warn")
     APP = replacement
     app.shutdown.set()
     app.idle_control.stop()
@@ -4116,15 +4123,21 @@ def running_instance():
     info = mo.DATA_DIR / "gui.json"
     try:
         d = json.loads(info.read_text(encoding="utf-8"))
+        token = d.get("launch_token") or d["token"]
         import urllib.request
-        with urllib.request.urlopen(f"http://127.0.0.1:{d['port']}/api/ping?t={d['token']}", timeout=2) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{d['port']}/api/ping?t={token}", timeout=2) as r:
             j = json.loads(r.read())
         if j.get("ok"):
-            return {"url": f"http://127.0.0.1:{d['port']}/?t={d['token']}", "port": d["port"], "token": d["token"],
+            return {"url": f"http://127.0.0.1:{d['port']}/?t={token}", "port": d["port"], "token": token,
                     "version": j.get("version"), "pid": j.get("pid") or d.get("pid")}
     except Exception:
         return None
     return None
+
+
+def write_instance_info(app):
+    mo.write_text_atomic(mo.DATA_DIR / "gui.json", json.dumps({
+        "port": app.server_port, "token": app.token, "launch_token": LAUNCH_TOKEN, "pid": os.getpid()}))
 
 
 def existing_instance():
@@ -4238,8 +4251,8 @@ def gui_main(no_window=False, port=0, keep_running=False, on_ready=None):
     srv.daemon_threads = True
     port = srv.server_address[1]
     url = f"http://127.0.0.1:{port}/?t={LAUNCH_TOKEN}"
-    mo.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    (mo.DATA_DIR / "gui.json").write_text(json.dumps({"port": port, "token": LAUNCH_TOKEN, "pid": os.getpid()}), encoding="utf-8")
+    APP.server_port = port
+    write_instance_info(APP)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if keep_running:
         APP.keep_running = True
