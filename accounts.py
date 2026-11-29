@@ -88,9 +88,11 @@ class Accounts:
             targets = [profile] if self._check_child(parent, profile) else []
         settings = mo.Vault(profile).load_settings()
         folder = Path(settings.get("out_dir") or self.output(account)).expanduser().absolute()
-        out = folder.resolve()
-        if out != folder:
-            raise ValueError(f"Папка материалов указывает на другое место: {folder}")
+        # macOS exposes system paths such as /var through aliases. Resolve the
+        # parent first, then refuse a link at the selected directory itself.
+        out = folder.parent.resolve() / folder.name if folder.name else folder
+        if out != out.parent:
+            self._check_child(out.parent, out)
         if self.overlaps(account, out):
             raise ValueError(f"Папка материалов используется другим аккаунтом: {out}")
         if account == self.LEGACY or not out.is_relative_to(profile):
