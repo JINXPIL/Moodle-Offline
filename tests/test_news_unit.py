@@ -1,5 +1,7 @@
 import sys, json, os, tempfile, time, shutil
+from unittest.mock import Mock, patch
 import _root
+import moodle_offline as mo
 import news
 from bs4 import BeautifulSoup
 ok = True
@@ -84,6 +86,28 @@ check("corrupt file → .bad, empty feed", log3.listing()["total"] == 0 and os.p
 big = [news.make_event("item_new", 1, "C", f"I{i}", key=str(i)) for i in range(news.MAX_EVENTS + 50)]
 log3.add(big)
 check("trim to MAX", log3.listing(limit=5000)["total"] == news.MAX_EVENTS)
+
+group_log = news.NewsLog(os.path.join(tmp, "groups.json"))
+own = news.make_event("deadline_soon", 1, "Общий курс", "Задание для группы ИБ/Б-25-2-О — до вечера")
+foreign = news.make_event("deadline_soon", 2, "Другой курс", "Задание для группы СД/б-26-1-оз")
+same_prefix = news.make_event("deadline_new", 1, "Общий курс", "Задание для группы ИБ/б-26-2-о")
+common = news.make_event("announcement", 1, "Общий курс", "Расписание консультаций для всех групп")
+shared = news.make_event("deadline_moved", 1, "Общий курс", "Задание для групп СД/б-26-1-оз и ИБ / б – 25-2о")
+group_log.add([foreign, same_prefix, own, common, shared])
+group = "ib-b-25-2-o"
+scoped = group_log.listing(limit=1, group=group)
+check("group filter runs before limit and counts", scoped["events"] == [own] and scoped["total"] == 3 and
+      scoped["unread"] == 3 and group_log.unread(group=group) == 3 and len(scoped["courses"]) == 1, scoped)
+check("own group, shared tasks and general announcements stay visible",
+      group_log.listing(group=group)["events"] == [own, common, shared])
+check("with no group, all stored events are visible", group_log.listing()["total"] == 5)
+check("read all only marks visible groups", group_log.mark_read(group=group) == 3 and
+      group_log.unread(group=group) == 0 and group_log.unread() == 2)
+
+with patch.object(mo, "send_news", return_value={"toast": True, "telegram": None, "webhook": None}) as send_news:
+    out = mo.deliver_news([foreign, own], {"schedule_group": group}, Mock(), Mock())
+    check("notifications skip explicitly foreign groups", out["count"] == 1 and send_news.call_args.args[0] == [own])
+
 shutil.rmtree(tmp)
 
 # ── текст

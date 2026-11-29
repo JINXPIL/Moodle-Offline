@@ -1173,11 +1173,14 @@ body[data-v-search-recent="0"] #sqList .sq-recent{display:none}
 .nw-f{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .nw-f select.txt{width:auto;max-width:240px}
 .nw-f .seg button{padding:6px 14px;white-space:nowrap}
-#nwList .nw-day{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:14px 0 6px;padding:6px 2px;font:600 13px var(--font-display);color:var(--muted);scroll-margin-top:calc(var(--top-h,0px) + 4px)}
+#newsView .content{padding-bottom:40px}
+@media (min-width:701px){#newsView .layout{grid-template-rows:minmax(0,1fr)}}
+body[data-v-news-days="on"] #nwList .nw-date-block{margin-top:16px}
+#nwList .nw-day{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:8px 2px;border-bottom:1px solid var(--line);font:600 13px var(--font-display);color:var(--muted)}
 #nwList .nw-day b{font-size:14.5px;color:var(--text)}
 #nwList .nw-day em{margin-left:auto;font-style:normal;font-weight:400;font-size:12px}
 body[data-v-news-days="off"] #nwList .nw-day{display:none}
-body[data-v-news-sticky="1"][data-v-news-days="on"] #nwList .nw-day{position:sticky;top:var(--top-h,0px);z-index:3;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+body[data-v-news-sticky="1"][data-v-news-days="on"] #nwList .nw-day{position:sticky;top:0;z-index:3;background:var(--bg)}
 body[data-v-news-days="on"] #nwList .nw time .d{display:none}
 #nwList .nw{display:block;border-left:3px solid var(--kc,var(--accent));cursor:default}
 #nwList .nw.unread{border-left-width:4px;background:color-mix(in srgb,var(--kc,var(--accent)) 8%,var(--surface))}
@@ -1230,7 +1233,8 @@ body[data-v-news-time="0"] #nwList .nw time{display:none}
   .nw-f .seg{grid-column:1/-1}
   .nw-f .seg button{flex:1;min-width:0}
   .nw-f select.txt{width:100%;max-width:none;min-width:0}
-  #nwList .nw-day{margin:12px -12px 6px;padding:8px 14px}
+  #nwList .nw-day{margin-inline:-12px;padding-inline:14px}
+  body[data-v-news-sticky="1"][data-v-news-days="on"] #nwList .nw-day{top:var(--top-h,0px)}
   #nwList .nw .na .btn{height:34px}
 }
 /* ── 1.35.0: «Успеваемость» — график среднего балла по семестрам, средний балл на кнопках семестров, настройки вида ── */
@@ -1514,7 +1518,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </section>
     <section class="view hidden" id="newsView">
       <div class="layout">
-        <div class="content">
+        <div class="content" tabindex="0" role="region" aria-label="Лента изменений">
           <div class="nw-head">
             <div class="nw-h1"><h2>Что нового</h2><span class="hint" id="nwInfo" style="margin:0"></span><div class="spacer"></div>
               <button class="btn nw-all" id="nwReadAll" title="Отметить все события прочитанными"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l5 5L18 7M10 17l1.5 1.5L21 9"/></svg><span>Прочитано всё</span></button>
@@ -4133,7 +4137,7 @@ function renderNews(){
   let h = "";
   for (const d of days) {
     const unread = d.items.filter(x => !x.read).length;
-    h += `<div class="nw-day"><b>${esc(d.rel || d.base)}</b>${d.rel ? `<span>${esc(d.base)}</span>` : ""}<em>${d.items.length} ${calPl(d.items.length, "событие", "события", "событий")}${unread ? ` · новых: ${unread}` : ""}</em></div>`;
+    h += `<div class="nw-date-block"><div class="nw-day"><b>${esc(d.rel || d.base)}</b>${d.rel ? `<span>${esc(d.base)}</span>` : ""}<em>${d.items.length} ${calPl(d.items.length, "событие", "события", "событий")}${unread ? ` · новых: ${unread}` : ""}</em></div>`;
     for (let i = 0; i < d.items.length;) {
       const e = d.items[i];
       if (NW_STATUS.has(e.kind) && status === "line") { h += nwStatusLine(e); i++; continue; }
@@ -4143,6 +4147,7 @@ function renderNews(){
       }
       h += nwCard(e); i++;
     }
+    h += "</div>";
   }
   $("#nwList").innerHTML = h || `<div class="empty">${NW.total ? "По этому фильтру ничего нет." : "Пока пусто. Лента заполнится после следующей загрузки или быстрой синхронизации — когда преподаватели что-нибудь добавят."}</div>`;
 }

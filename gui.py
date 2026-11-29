@@ -2936,21 +2936,23 @@ class App:
 
     def news_unread(self) -> int:
         try:
-            return self.news_log().unread()
+            return self.news_log().unread(group=self.own_group())
         except OSError:
             return 0
 
     def news_list(self, q):
         return self.news_log().listing(kind=q.get("kind") or "", course=int(q.get("course") or 0) or 0,
-                                       unread_only=q.get("unread") == "1", limit=min(int(q.get("limit") or 300), 1000))
+                                       unread_only=q.get("unread") == "1", limit=min(int(q.get("limit") or 300), 1000),
+                                       group=self.own_group())
 
     def news_read(self, b):
         ids = b.get("ids")
         log = self.news_log()
-        n = log.mark_read(None if ids in (None, "all") else [str(x) for x in ids])
+        group = self.own_group()
+        n = log.mark_read(None if ids in (None, "all") else [str(x) for x in ids], group=group)
         if b.get("clear"):
             log.clear_read()
-        return {"ok": True, "marked": n, "unread": log.unread()}
+        return {"ok": True, "marked": n, "unread": log.unread(group=group)}
 
     def news_settings_info(self):
         cfg = news.normalize(self.settings.get("news"))
