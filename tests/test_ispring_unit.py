@@ -2,9 +2,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _root
 import ispring
+import moodle_offline as mo
 
 
 class SpringTest(unittest.TestCase):
@@ -42,6 +44,24 @@ class SpringTest(unittest.TestCase):
         self.assertNotIn("outside.png", result)
         self.assertNotIn("bad()", result)
         self.assertIsNone(ispring.detect(self.player, self.root / "elsewhere"))
+
+    def test_manual_print_keeps_the_same_slides(self):
+        self.add_slide(1, "<div>Содержимое лекции</div>")
+        lecture = ispring.detect(self.player, self.root)
+        ordinary = ispring.printable(lecture)
+        manual = ispring.printable(lecture, print_button=True)
+        self.assertNotIn(b"window.print", ordinary)
+        self.assertIn(b"window.print()", manual)
+        self.assertIn(b"script-src 'sha256-", manual)
+        self.assertIn("Содержимое лекции".encode(), manual)
+
+    def test_background_export_tries_the_next_browser_after_failure(self):
+        source, dest = self.root / "slides.html", self.root / "slides.pdf"
+        edge, chrome = Path("msedge.exe"), Path("chrome.exe")
+        with patch.object(mo, "browsers_for_pdf", return_value=[edge, chrome]), patch.object(
+                mo, "html_to_pdf", side_effect=[False, True]) as render:
+            self.assertEqual(mo.print_pdf_with_browser(source, dest), (True, ""))
+        self.assertEqual([call.args[0] for call in render.call_args_list], [edge, chrome])
 
 
 if __name__ == "__main__":

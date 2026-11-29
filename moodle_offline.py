@@ -3385,7 +3385,7 @@ class Processor:
 # ════════════════════════════════════════════════════════════════════════════
 #  PDF, ZIP, УВЕДОМЛЕНИЯ
 # ════════════════════════════════════════════════════════════════════════════
-def find_browser():
+def browsers_for_pdf():
     cands = []
     if os.environ.get("MOODLE_BROWSER"):   # свой путь к Edge/Chrome, если стоит в нестандартном месте
         cands.append(Path(os.environ["MOODLE_BROWSER"]))
@@ -3406,10 +3406,12 @@ def find_browser():
                       base / "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
                       base / "Chromium.app/Contents/MacOS/Chromium",
                       base / "Brave Browser.app/Contents/MacOS/Brave Browser"]
-    for c in cands:
-        if c.exists() and not (sys.platform.startswith("linux") and desktop.is_snap_browser(c)):
-            return c        # snap-Chromium профиль в скрытой папке не открывает — такой браузер не берём (desktop.py)
-    return None
+    return [c for c in dict.fromkeys(cands) if c.is_file()
+            and not (sys.platform.startswith("linux") and desktop.is_snap_browser(c))]
+
+
+def find_browser():
+    return next(iter(browsers_for_pdf()), None)
 
 
 def _kill_tree(proc):
@@ -3444,17 +3446,38 @@ def proc_exit_info(proc, errfile) -> str:
 
 
 PDF_LAST_ERROR = ""     # почему фоновый браузер не напечатал PDF (код выхода и его сообщение) — для журнала
+_PDF_PRINT_LOCK = threading.RLock()
+
+
+def print_pdf_with_browser(html_path: Path, pdf_path: Path) -> tuple[bool, str]:
+    """Try the installed browsers in order, keeping diagnostics for this request."""
+    problems = []
+    with _PDF_PRINT_LOCK:
+        for browser in browsers_for_pdf()[:3]:
+            try:
+                if html_to_pdf(browser, html_path, pdf_path, timeout=15):
+                    return True, ""
+                detail = PDF_LAST_ERROR
+            except OSError as e:
+                detail = describe_error(e)
+            problems.append(f"{browser.name}: {detail}")
+    return False, " | ".join(problems) or "Edge, Chrome или Chromium не найдены"
 
 
 def html_to_pdf(browser: Path, html_path: Path, pdf_path: Path, timeout=45) -> bool:
     """HTML → PDF через установленный Edge/Chrome в фоновом режиме (без окон)."""
+    with _PDF_PRINT_LOCK:
+        return _html_to_pdf(browser, html_path, pdf_path, timeout)
+
+
+def _html_to_pdf(browser: Path, html_path: Path, pdf_path: Path, timeout: float) -> bool:
     global PDF_LAST_ERROR
     tmp_pdf = pdf_path.with_name(pdf_path.name + ".tmp")
     out_arg = os.path.abspath(str(tmp_pdf))
     problems = []
     # сначала полный набор ключей, потом «только самое нужное» — вдруг какой-то ключ запрещён политикой/антивирусом
     for headless, minimal in (("--headless=new", False), ("--headless", False), ("--headless=new", True)):
-        with tempfile.TemporaryDirectory(prefix="mo-pdf-") as prof:
+        with tempfile.TemporaryDirectory(prefix="mo-pdf-", ignore_cleanup_errors=True) as prof:
             if minimal:
                 cmd = [str(browser), headless, "--no-first-run", f"--user-data-dir={prof}", "--no-pdf-header-footer",
                        f"--print-to-pdf={out_arg}", Path(os.path.abspath(html_path)).as_uri()]
@@ -3468,7 +3491,7 @@ def html_to_pdf(browser: Path, html_path: Path, pdf_path: Path, timeout=45) -> b
             try:
                 kw = {"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}
                 with tempfile.TemporaryFile() as err:
-                    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err, **kw)
+                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, **kw)
                     try:
                         proc.wait(timeout=timeout)
                     except subprocess.TimeoutExpired:

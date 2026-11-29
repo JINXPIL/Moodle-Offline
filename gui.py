@@ -3799,19 +3799,24 @@ class Handler(BaseHTTPRequestHandler):
         lecture, _ = info
         name = lecture.player.parent.parent.name
         try:
-            document = ispring.printable(lecture)
-            if q.get("format") == "html":
+            fmt = q.get("format")
+            document = ispring.printable(lecture, print_button=fmt == "print")
+            if fmt == "print":
+                return self._send(200, document, "text/html; charset=utf-8", {
+                    "Content-Security-Policy": "sandbox allow-scripts allow-modals",
+                    "Referrer-Policy": "no-referrer",
+                })
+            if fmt == "html":
                 return self._send(200, document, "text/html; charset=utf-8", {
                     "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.html')}",
                 })
-            browser = mo.find_browser()
-            if not browser:
-                return self._send(409, {"error": "Для PDF нужен Edge, Chrome или Chromium. Можно скачать HTML со всеми слайдами."})
-            with tempfile.TemporaryDirectory(prefix="mo-lecture-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="mo-lecture-", ignore_cleanup_errors=True) as tmp:
                 source, pdf = Path(tmp) / "lecture.html", Path(tmp) / "lecture.pdf"
                 source.write_bytes(document)
-                if not mo.html_to_pdf(browser, source, pdf):
-                    return self._send(422, {"error": "Не удалось собрать PDF. Попробуйте скачать HTML."})
+                ok, detail = mo.print_pdf_with_browser(source, pdf)
+                if not ok:
+                    self.app.rep.log(f"Экспорт PDF: {detail}", "warn")
+                    return self._send(422, {"error": "Автоматический экспорт не сработал. Сохраните PDF через печать."})
                 return self._send(200, pdf.read_bytes(), "application/pdf", {
                     "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name + '.pdf')}",
                 })
