@@ -88,11 +88,17 @@ class CourseQueueTest(unittest.TestCase):
         self.app.net["status"] = "down"
         self.app.settings["course_ids"] = [1]
         self.assertTrue(self.request(None, wait_for_server=True)["armed"])
-        self.assertEqual(self.request([1, 2])["queued_courses"], [2])
+        self.assertEqual(self.app.download_queue_info()["armed_course_ids"], [1])
+        waiting = self.request([1, 2])
+        self.assertEqual(waiting["armed_course_ids"], [1])
+        self.assertEqual(waiting["queued_courses"], [2])
         self.app.settings["course_ids"] = [3]
         self.app.net["status"] = "ok"
         self.app.on_server_up()
         self.wait_for(1)
+        running = self.app.download_queue_info()
+        self.assertEqual(running["armed_course_ids"], [])
+        self.assertEqual(running["queued_courses"], [2])
         self.release[1].set()
         self.wait_for(2)
         self.release[2].set()

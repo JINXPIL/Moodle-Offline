@@ -1905,15 +1905,15 @@ class App:
     def download_queue_info(self):
         with self.lock:
             state = self.job_status()
-            armed_courses = self.armed and self.armed.get("kind") not in ("calendar", "schedule", "transfer")
+            armed_courses = []
+            if self.armed and self.armed.get("kind") not in ("calendar", "schedule", "transfer"):
+                armed_courses = list(self.armed.get("course_ids") or ())
             can_queue = ((state == "idle" and bool(armed_courses)) or
                          (state not in ("idle", "stopping") and self.job_kind in ("full", "sync", "auto")))
-            scheduled = list(self.active_course_ids)
-            if armed_courses:
-                scheduled.extend(self.armed.get("course_ids") or ())
             queued = [cid for job in self.download_queue for cid in job["course_ids"]]
+            scheduled = list(self.active_course_ids) + armed_courses + queued + sorted(self.completed_course_ids)
             return {"state": state, "armed": bool(self.armed), "can_queue": can_queue,
-                    "scheduled_courses": scheduled + queued + sorted(self.completed_course_ids), "queued_courses": queued}
+                    "scheduled_courses": scheduled, "queued_courses": queued, "armed_course_ids": armed_courses}
 
     def request_download(self, params):
         """Команда из окна: начать сразу либо добавить новые курсы после текущих."""
