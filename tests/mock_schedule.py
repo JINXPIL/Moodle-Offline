@@ -62,6 +62,9 @@ class MockSchedule:
                     return self._send(200, {"ok": True, "groups": [{"group_name": n, "group_slug": s, "weeks": WEEKS} for s, n in GROUPS.items()]})
                 if u.path == "/api/subgroups":
                     return self._send(200, {"ok": True, "subgroups": []})
+                if u.path == "/custom/ib-b-25-2-o/2027-01-18":
+                    return self._send(200, "<h2>18.01.2027</h2><p>10:10 — 11:40</p><p>Расписание лаборатории</p><p>Практика</p>",
+                                      "text/html; charset=utf-8")
                 if u.path == "/api/schedule":
                     name, wk = q.get("group", ""), int(q.get("week", "0") or 0)
                     outer.week_requests.append((wk, self.headers.get("Cache-Control")))

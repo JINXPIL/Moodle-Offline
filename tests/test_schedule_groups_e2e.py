@@ -206,6 +206,53 @@ try:
     check("подтверждённая пустая опубликованная неделя сохраняется, неподтверждённая сохраняет старые пары",
           (date(2027, 1, 11) in j.checked_weeks and date(2027, 1, 18) not in j.checked_weeks)
           and sched.load_merged(j.root, j.group) == confirmed)
+
+    def source(action, **fields):
+        return call("/api/schedule/source", {"action": action, **fields})
+
+    def available():
+        return call("/api/schedule")
+
+    address = M.url + "/custom/{group}/{date}"
+    check("неподходящий адрес отклоняется", not source("save", name="Неверный", url="file:///schedule.html")["ok"])
+    check("личное расписание принимает только адрес своего сайта",
+          not source("save", id="timetable", name="Личное", url=M.url)["ok"])
+    check("можно добавить свой источник", source("save", name="Лаборатория", url=address)["ok"])
+    state = available()
+    custom = next((key for key, title in state["short"].items() if title == "Лаборатория"), "")
+    check("свой источник автоматически включён и сохранён на диске",
+          custom in state["sources"] and APP.vault.load_settings()["schedule_custom_sources"][custom]["url"] == address)
+    check("в ссылке своего источника подставлены группа и дата",
+          state["sites"][custom].startswith(M.url + "/custom/ib-b-25-2-o/") and "{" not in state["sites"][custom])
+    start = call("/api/schedule/save", {"schedule_sources": [custom], "start": True, "range": "custom",
+                                        "from": "2027-01-18", "to": "2027-01-24"})
+    result = wait_idle()
+    merged = json.loads((j.root / "schedule.json").read_text(encoding="utf-8"))
+    check("свой источник скачивает пары и добавляет их в офлайн-расписание",
+          start["ok"] and result["ok"] and any(p["src"] == [custom] for p in merged["lessons"]))
+    check("правка имени сохраняется с тем же идентификатором",
+          source("save", id=custom, name="Моя лаборатория", url=address)["ok"] and available()["short"][custom] == "Моя лаборатория")
+    check("правка адреса сохраняется и отражается в ссылке",
+          source("save", id=custom, name="Моя лаборатория", url=address + "?new=1")["ok"]
+          and available()["sites"][custom].endswith("?new=1"))
+    check("удаление убирает пользовательский и стандартный источники",
+          source("delete", id=custom)["ok"] and source("delete", id="excel")["ok"]
+          and not {custom, "excel"}.intersection(available()["urls"]))
+    merged = json.loads((j.root / "schedule.json").read_text(encoding="utf-8"))
+    check("удалённый источник больше не виден в офлайн-расписании",
+          custom not in merged["meta"]["sites"] and all(custom not in p["src"] for p in merged["lessons"]))
+    check("при пустом выборе загрузка не включается сама",
+          available()["sources"] == [] and not call("/api/schedule/save", {"start": True})["ok"])
+    check("можно изменить адрес и название стандартного источника",
+          source("save", id="schedule", name="Группа", url=address)["ok"]
+          and available()["short"]["schedule"] == "Группа" and available()["urls"]["schedule"] == address)
+    source("save", name="Лаборатория", url=address)
+    check("сброс восстанавливает адреса, названия, список и стандартный выбор",
+          source("reset")["ok"] and available()["order"] == sched.SOURCE_ORDER
+          and available()["urls"]["schedule"] == sched.SOURCES["schedule"]["url"]
+          and available()["short"]["schedule"] == sched.SOURCES["schedule"]["short"]
+          and available()["sources"] == sched.DEFAULT_SOURCES
+          and not set(sched.SOURCE_SETTINGS).intersection(APP.vault.load_settings()))
 finally:
     M.stop()
 print("FAILS:", FAILS); sys.exit(1 if FAILS else 0)

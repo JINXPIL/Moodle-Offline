@@ -4717,8 +4717,8 @@ def extra_sync(settings, vault, client, out, rep, control, notify_on=True):
             import schedule as sched
             sec = vault.load_secret()
             creds = (sec["username"], sec["password"]) if sec.get("username") and sec.get("password") else None
-            job = sched.ScheduleJob(out, settings["schedule_group"], settings.get("schedule_sources") or sched.DEFAULT_SOURCES,
-                                    rep, control, urls=settings.get("schedule_urls"), pdf=bool(settings.get("schedule_pdf", True)),
+            job = sched.ScheduleJob(out, settings["schedule_group"], sched.selected_sources(settings),
+                                    rep, control, source_settings=settings, pdf=bool(settings.get("schedule_pdf", True)),
                                     use_system_proxy=bool(settings.get("use_system_proxy")),
                                     page_delay=parse_delay(settings.get("page_delay"), PAGE_DELAY),
                                     creds=creds, cookies=sec.get("sso_cookies"), excel=settings.get("schedule_excel"))
@@ -4963,11 +4963,11 @@ def cli_main(argv=None) -> int:
             return 2
         try:
             sched.run_cli(out, group,
-                          settings.get("schedule_sources") or sched.DEFAULT_SOURCES, args.schedule, args.date_from, args.date_to,
+                          sched.selected_sources(settings), args.schedule, args.date_from, args.date_to,
                           creds=(sec["username"], sec["password"]) if sec.get("username") and sec.get("password") else None,
                           cookies=sec.get("sso_cookies"),
                           pdf=bool(settings.get("schedule_pdf", True)), rep=rep, use_proxy=bool(settings.get("use_system_proxy")),
-                          urls=settings.get("schedule_urls"), excel=settings.get("schedule_excel"),
+                          source_settings=settings, excel=settings.get("schedule_excel"),
                           page_delay=parse_delay(args.page_delay or settings.get("page_delay"), PAGE_DELAY))
         except (NetworkDown, Stopped, KeyboardInterrupt) as e:
             rep.log(f"Остановлено: {e}", "error")
