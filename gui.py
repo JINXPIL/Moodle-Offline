@@ -1582,13 +1582,14 @@ class App:
         st = self.settings
         slug = self.own_group()
         gname = sched.group_name(slug) if slug else ""
+        catalog = sched.source_catalog(st)
         info = {"group": slug, "group_name": gname, "need_group": not slug,
-                "sources": st.get("schedule_sources") or list(sched.DEFAULT_SOURCES),
-                "order": list(sched.SOURCE_ORDER), "short": {k: v["short"] for k, v in sched.SOURCES.items()},
-                "auth": {k: bool(v.get("auth")) for k, v in sched.SOURCES.items()}, "has_creds": self._el_creds() is not None,
-                "urls": {k: (st.get("schedule_urls") or {}).get(k) or v["url"] for k, v in sched.SOURCES.items()},
-                "titles": {k: v["title"] for k, v in sched.SOURCES.items()},
-                "sites": sched.source_sites(slug),
+                "sources": sched.selected_sources(st, catalog),
+                "order": list(catalog), "short": {k: v["short"] for k, v in catalog.items()},
+                "auth": {k: bool(v.get("auth")) for k, v in catalog.items()}, "has_creds": self._el_creds() is not None,
+                "urls": {k: v["url"] for k, v in catalog.items()},
+                "titles": {k: v["title"] for k, v in catalog.items()},
+                "sites": sched.source_sites(slug, catalog),
                 "pdf": bool(st.get("schedule_pdf", True)), "auto": bool(st.get("schedule_auto", True)),
                 "auto_range": st.get("schedule_auto_range") if st.get("schedule_auto_range") in sched.AUTO_RANGES else "2weeks",
                 "published_until": "", "saved": False, "count": 0, "updated": "", "first": "", "last": "", "dir": sched.SCHEDULE_DIR,
@@ -1621,6 +1622,30 @@ class App:
             info["profiles"] = []
         info["android_share"] = bool(ANDROID)
         return info
+
+    def schedule_change_source(self, b):
+        key = b.get("id", "")
+        if not isinstance(key, str):
+            return {"ok": False, "error": "Источник не найден"}
+        with self.lock:
+            if self.job_state != "idle":
+                return {"ok": False, "error": "Дождитесь окончания текущей загрузки"}
+            updated = dict(self.settings)
+            try:
+                sched.change_source_settings(updated, b.get("action"), key, b.get("name", ""), b.get("url", ""))
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            for name in sched.SOURCE_SETTINGS:
+                self.settings.pop(name, None)
+                if name in updated:
+                    self.settings[name] = updated[name]
+            self.save_settings()
+            root = self._out() / sched.SCHEDULE_DIR
+            group = sched.saved_group(root)
+            if group and (root / "schedule.json").is_file():
+                sched.build_outputs(root, group, catalog=sched.source_catalog(self.settings))
+                self._cal_badge_at = -99.0
+        return {"ok": True}
 
     # ── чужие расписания, история, файл для друзей ──
     def _out(self) -> Path:
@@ -1748,8 +1773,8 @@ class App:
         return info
 
     def _excel_enable(self):
-        src = list(self.settings.get("schedule_sources") or sched.DEFAULT_SOURCES)
-        if "excel" not in src:
+        src = sched.selected_sources(self.settings)
+        if "excel" in sched.source_catalog(self.settings) and "excel" not in src:
             src.append("excel")
         self.settings["schedule_sources"] = src
 
@@ -2295,8 +2320,8 @@ class App:
             return self._schedule_job_other(params, t0)
         try:
             job = sched.ScheduleJob(Path(st.get("out_dir") or self.default_out), self.own_group(),
-                                    st.get("schedule_sources") or sched.DEFAULT_SOURCES, self.rep, self.control,
-                                    urls=st.get("schedule_urls"), pdf=bool(st.get("schedule_pdf", True)),
+                                    sched.selected_sources(st), self.rep, self.control,
+                                    source_settings=st, pdf=bool(st.get("schedule_pdf", True)),
                                     use_system_proxy=bool(st.get("use_system_proxy")),
                                     page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY),
                                     creds=self._el_creds(), cookies=self._sso_cookies(), excel=st.get("schedule_excel"))
@@ -4129,17 +4154,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.app.ui.update(b))
         if p == "/api/settings/reset":
             return self._send(200, self.app.settings_reset(b))
+        if p == "/api/schedule/source":
+            return self._send(200, self.app.schedule_change_source(b))
         if p == "/api/schedule/save":
-            for k in ("schedule_group", "schedule_sources", "schedule_urls", "schedule_pdf", "schedule_auto", "schedule_auto_range"):
-                if k in b:
-                    self.app.settings[k] = b[k]
-            if "schedule_group" in b:     # можно писать по-русски, как на сайте, — храним код из адреса
-                self.app.settings["schedule_group"] = sched.resolve_group(str(b["schedule_group"] or "")) if b["schedule_group"] else ""
-                self.app._cal_badge_at = -99.0
-            self.app.save_settings()
+            with self.app.lock:
+                for k in ("schedule_group", "schedule_sources", "schedule_pdf", "schedule_auto", "schedule_auto_range"):
+                    if k in b:
+                        self.app.settings[k] = b[k]
+                if "schedule_group" in b:
+                    self.app.settings["schedule_group"] = sched.resolve_group(str(b["schedule_group"] or "")) if b["schedule_group"] else ""
+                    self.app._cal_badge_at = -99.0
+                self.app.save_settings()
             if b.get("start"):
                 if not self.app.own_group():
                     return self._send(200, {"ok": False, "need_group": True, "error": "сначала выберите свою группу (блок «Группа и источники»)"})
+                if not sched.selected_sources(self.app.settings):
+                    return self._send(200, {"ok": False, "error": "Выберите хотя бы один источник"})
                 return self._send(200, self.app.start_job({"kind": "schedule", "range": b.get("range", "2weeks"),
                                                       "from": b.get("from"), "to": b.get("to")}))
             return self._send(200, {"ok": True})

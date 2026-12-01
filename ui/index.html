@@ -308,6 +308,7 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .sch-site[href]{color:inherit;text-decoration:none}
 .sch-site[href]:is(:hover,:focus-visible){border-color:var(--accent)}
 .sch-site small{color:var(--muted);overflow-wrap:anywhere}
+.sch-source-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .ranges{display:flex;flex-wrap:wrap;gap:6px}
 .ranges button{border:1px solid var(--line);background:var(--raised);border-radius:999px;padding:5px 11px;cursor:pointer;font-size:12.5px}
 .ranges button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -1489,8 +1490,17 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
             <div class="srclist" id="schSources"></div>
             <details class="adv"><summary>Адреса источников</summary>
               <div class="sch-site-list" id="schSites"></div>
-              <details class="adv"><summary>Изменить адреса загрузки</summary><div id="schUrls"></div>
-                <p class="hint">В адресе можно использовать {group}, {week} (номер недели) и {date} (понедельник недели, ГГГГ-ММ-ДД).</p>
+              <details class="adv"><summary>Управление источниками</summary><div id="schUrls"></div>
+                <div class="sch-source-actions">
+                  <button type="button" class="btn" id="schSourceAdd">Добавить источник</button>
+                  <button type="button" class="btn" id="schSourceReset">Вернуть по умолчанию</button>
+                </div>
+                <form id="schSourceForm" class="hidden">
+                  <div class="field"><label for="schSourceName">Название</label><input class="txt" id="schSourceName" maxlength="100" required></div>
+                  <div class="field"><label for="schSourceAddress">Адрес загрузки</label><input class="txt" id="schSourceAddress" inputmode="url" maxlength="2048" placeholder="https://…" spellcheck="false" autocapitalize="off" required></div>
+                  <p class="hint">Для нового источника укажите страницу с расписанием в HTML. Поддерживаются {group}, {week}, {date} и {monday}.</p>
+                  <div class="sch-source-actions"><button class="btn primary" type="submit">Сохранить источник</button><button class="btn" type="button" id="schSourceCancel">Отмена</button></div>
+                </form>
               </details>
             </details>
           </div>
@@ -5248,6 +5258,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#rdMod
 
 /* ── расписание ── */
 let SCH = null, schRange = "2weeks", GRP = null, schPending = "";
+let schEditingSource = "", schSourceBusy = false;
 function schSourceUrl(value){
   try {
     const url = new URL(value);
@@ -5292,7 +5303,8 @@ async function loadSchedule(reloadFrame = true){
   if (document.activeElement !== $("#schGroup")) $("#schGroup").value = SCH.group_name || SCH.group;
   $("#schGroupHint").textContent = SCH.group_name ? `Код в адресе сайта: ${SCH.group}. Можно писать и по-русски, и латиницей.` : "Пишите как на сайте (ИБ/б-25-2-о) или как в адресе (ib-b-25-2-o) — подойдёт любой вариант.";
   if (!GRP) loadGroups();
-  $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => [k, SCH.titles[k]]).map(([k, t]) => `<label><span class="sw-t"><input type="checkbox" data-src="${k}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(t)}${SCH.auth && SCH.auth[k] && !SCH.has_creds ? '<br><small class="muted">войдите в программе с «Запомнить меня» — логин и пароль те же, что в Moodle</small>' : ""}</span></label>`).join("");
+  $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => `<label><span class="sw-t"><input type="checkbox" data-src="${esc(k)}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(SCH.titles[k])}${SCH.auth && SCH.auth[k] && !SCH.has_creds ? '<br><small class="muted">войдите в программе с «Запомнить меня» — логин и пароль те же, что в Moodle</small>' : ""}</span></label>`).join("");
+  $("#schXl").classList.toggle("hidden", !Object.hasOwn(SCH.urls, "excel"));
   schXlRender();
   $("#schSites").innerHTML = Object.keys(SCH.urls).map(k => {
     const url = schSourceUrl(SCH.sites[k]);
@@ -5300,8 +5312,8 @@ async function loadSchedule(reloadFrame = true){
     return url
       ? `<a class="sch-site" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><b>${title} ↗</b><small>${esc(url)}</small></a>`
       : `<div class="sch-site"><b>${title}</b><small>Выберите группу, чтобы открыть сайт</small></div>`;
-  }).join("");
-  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label for="schUrl-${esc(k)}">${esc(SCH.short[k] || k)}</label><input class="txt" id="schUrl-${esc(k)}" data-schedule-source="${esc(k)}" value="${esc(u)}" spellcheck="false" autocapitalize="off"></div>`).join("");
+  }).join("") || '<p class="hint">Источников пока нет. Добавьте свой или верните стандартные.</p>';
+  $("#schUrls").innerHTML = Object.keys(SCH.urls).map(k => `<div class="field"><b>${esc(SCH.short[k] || k)}</b><div class="sch-source-actions"><button type="button" class="btn" data-source-edit="${esc(k)}">Изменить</button><button type="button" class="btn" data-source-delete="${esc(k)}">Удалить</button></div></div>`).join("");
   $("#schPdf").checked = SCH.pdf; $("#schAuto").checked = SCH.auto; $("#schAutoRange").value = SCH.auto_range || "2weeks";
   const ru = d => d.split("-").reverse().join(".");
   $("#schInfo").textContent = cur.saved ? `сохранено ${cur.updated} · пар: ${cur.count} · ${ru(cur.first)} — ${ru(cur.last)}` : "";
@@ -5326,6 +5338,58 @@ $("#schSites").addEventListener("click", e => {
   if (!link || (ANDROID && !IS_APK()) || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   schOpenSource(link.href);
+});
+function schEditSource(id = ""){
+  schEditingSource = id;
+  $("#schSourceName").value = id ? SCH.short[id] : "";
+  $("#schSourceAddress").value = id ? SCH.urls[id] : "";
+  $("#schSourceForm").classList.remove("hidden");
+  $("#schSourceName").focus();
+}
+async function schChangeSource(payload, message){
+  if (schSourceBusy) return;
+  schSourceBusy = true;
+  try {
+    const r = await api("/api/schedule/source", payload);
+    if (!r.ok) return toast(r.error || "Не удалось изменить источники", "bad");
+    $("#schSourceForm").classList.add("hidden");
+    await loadSchedule(true);
+    toast(message, "ok");
+  } catch (e) {
+    toast("Не удалось обновить список источников", "bad");
+  } finally {
+    schSourceBusy = false;
+  }
+}
+$("#schSourceAdd").onclick = () => schEditSource();
+$("#schSourceCancel").onclick = () => $("#schSourceForm").classList.add("hidden");
+$("#schSourceForm").onsubmit = e => {
+  e.preventDefault();
+  schChangeSource({action:"save", id:schEditingSource, name:$("#schSourceName").value, url:$("#schSourceAddress").value}, "Источник сохранён");
+};
+$("#schUrls").addEventListener("click", e => {
+  const edit = e.target.closest("[data-source-edit]");
+  const remove = e.target.closest("[data-source-delete]");
+  if (edit) schEditSource(edit.dataset.sourceEdit);
+  if (remove && confirm(`Удалить источник «${SCH.short[remove.dataset.sourceDelete]}»?`)) {
+    schChangeSource({action:"delete", id:remove.dataset.sourceDelete}, "Источник удалён");
+  }
+});
+$("#schSourceReset").onclick = () => {
+  if (confirm("Восстановить стандартные источники, адреса и переключатели расписания?")) {
+    schChangeSource({action:"reset"}, "Восстановлены стандартные источники");
+  }
+};
+const schSelectedSources = () => $$("#schSources [data-src]:checked").map(i => i.dataset.src);
+$("#schSources").addEventListener("change", async e => {
+  if (!e.target.matches("[data-src]")) return;
+  try {
+    const r = await api("/api/schedule/save", {schedule_sources:schSelectedSources()});
+    if (!r.ok) throw new Error();
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    toast("Не удалось сохранить выбор источников", "bad");
+  }
 });
 /* открыть настройки расписания на нужном поле: на телефоне они — лист поверх расписания (прокрутка скрытого блока ничего не давала) */
 function schGoTo(sel){
@@ -5441,9 +5505,8 @@ $("#schXlInput").onchange = async () => {
 };
 $("#schXlAuto").onclick = async () => { await api("/api/schedule/excel/auto", {}); toast("Программа подберёт файл сама", "ok"); loadSchedule(false); };
 function schPayload(start){
-  const urls = {}; $$("#schUrls [data-schedule-source]").forEach(i => urls[i.dataset.scheduleSource] = i.value.trim());
-  return {schedule_group: $("#schGroup").value.trim(), schedule_sources: $$("#schSources [data-src]").filter(i => i.checked).map(i => i.dataset.src),
-          schedule_urls: urls, schedule_pdf: $("#schPdf").checked, schedule_auto: $("#schAuto").checked, schedule_auto_range: $("#schAutoRange").value, start,
+  return {schedule_group: $("#schGroup").value.trim(), schedule_sources: schSelectedSources(),
+          schedule_pdf: $("#schPdf").checked, schedule_auto: $("#schAuto").checked, schedule_auto_range: $("#schAutoRange").value, start,
           range: schRange, from: $("#schFrom").value, to: $("#schTo").value};
 }
 $$("#schRanges button").forEach(b => b.onclick = () => { schRange = b.dataset.r; $$("#schRanges button").forEach(x => x.classList.toggle("on", x === b)); $("#schCustom").classList.toggle("hidden", schRange !== "custom"); });

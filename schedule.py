@@ -25,6 +25,7 @@ import tempfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urljoin, urlparse, urlunparse
+from uuid import uuid4
 
 from bs4 import BeautifulSoup
 
@@ -72,10 +73,96 @@ SOURCE_ORDER = ["schedule", "timetable", "ysturasp", "excel"]      # поряд�
 DEFAULT_SOURCES = ["schedule", "timetable"]
 
 
-def source_sites(group: str) -> dict:
+SOURCE_SETTINGS = ("schedule_sources", "schedule_urls", "schedule_source_names",
+                   "schedule_removed_sources", "schedule_custom_sources")
+
+
+def source_catalog(settings=None):
+    settings = settings or {}
+    removed = settings.get("schedule_removed_sources") or []
+    urls = settings.get("schedule_urls") or {}
+    names = settings.get("schedule_source_names") or {}
+    catalog = {}
+    for key, source in SOURCES.items():
+        if key not in removed:
+            title = names.get(key)
+            catalog[key] = {**source, "url": urls.get(key) or source["url"]}
+            if title:
+                catalog[key].update(title=title, short=title)
+            if urls.get(key) and urls[key] != source["url"]:
+                catalog[key]["site"] = urls[key]
+    for key, source in (settings.get("schedule_custom_sources") or {}).items():
+        if re.fullmatch(r"custom_[a-f0-9]{32}", key) and isinstance(source, dict) and source.get("url") and source.get("name"):
+            catalog[key] = {"title": source["name"], "short": source["name"], "url": source["url"], "site": source["url"]}
+    return catalog
+
+
+def selected_sources(settings, catalog=None):
+    catalog = source_catalog(settings) if catalog is None else catalog
+    requested = settings.get("schedule_sources")
+    return [key for key in catalog if key in (requested if isinstance(requested, list) else DEFAULT_SOURCES)]
+
+
+def change_source_settings(settings, action, key="", name="", url=""):
+    catalog = source_catalog(settings)
+    if action == "reset":
+        for k in SOURCE_SETTINGS:
+            settings.pop(k, None)
+        return
+    if action not in ("save", "delete") or (key and key not in catalog) or (action == "delete" and not key):
+        raise ValueError("Источник не найден")
+    selected = selected_sources(settings, catalog)
+    custom = dict(settings.get("schedule_custom_sources") or {})
+    if action == "delete":
+        if key in SOURCES:
+            settings["schedule_removed_sources"] = list(dict.fromkeys([*(settings.get("schedule_removed_sources") or []), key]))
+        else:
+            custom.pop(key)
+        selected = [k for k in selected if k != key]
+    else:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+            raise ValueError("Укажите название источника до 100 символов")
+        if not isinstance(url, str) or not url.strip() or len(url.strip()) > 2048:
+            raise ValueError("Укажите корректный адрес HTTP или HTTPS")
+        name, url = name.strip(), url.strip()
+        try:
+            parsed = urlparse(url)
+            valid = (parsed.scheme in ("http", "https") and bool(parsed.hostname) and parsed.port != 0
+                     and not parsed.username and not parsed.password and not re.search(r"[\s\\{}]", parsed.netloc)
+                     and not re.search(r"[\s\\{}]", re.sub(r"\{(?:group|week|date|monday)\}", "", url)))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("Укажите адрес HTTP или HTTPS с допустимыми шаблонами")
+        if key == "timetable" and (parsed.scheme != "https" or parsed.hostname != "timetable.sevsu.ru"
+                                   or parsed.port not in (None, 443)):
+            raise ValueError("Для личного расписания нужен защищённый адрес timetable.sevsu.ru")
+        if key == "excel" and not is_sevsu_url(url):
+            raise ValueError("Для таблицы университета нужен защищённый адрес sevsu.ru")
+        if key in SOURCES:
+            settings["schedule_urls"] = {**(settings.get("schedule_urls") or {}), key: url}
+            settings["schedule_source_names"] = {**(settings.get("schedule_source_names") or {}), key: name}
+        else:
+            if not key:
+                key = "custom_" + uuid4().hex
+                selected.append(key)
+            custom[key] = {"name": name, "url": url}
+    settings["schedule_sources"] = selected
+    settings["schedule_custom_sources"] = custom
+
+
+def source_sites(group: str, catalog=None) -> dict:
     slug = group_slug(group)
-    return {key: (source["site"].replace("{group}", slug)
-                  if slug or "{group}" not in source["site"] else "") for key, source in SOURCES.items()}
+    mon = monday(date.today())
+    week = (mon - academic_week1()).days // 7 + 1
+    return {key: (expand_source_url(source["site"], slug, week, mon)
+                  if slug or "{group}" not in source["site"] else "")
+            for key, source in (SOURCES if catalog is None else catalog).items()}
+
+
+def expand_source_url(url, group, week, mon):
+    return (url.replace("{group}", group).replace("{week}", str(week) if week is not None else "")
+            .replace("{date}", mon.isoformat()).replace("{monday}", mon.isoformat()))
 
 # Официальный сайт schedule.sevsu.ru сам берёт данные JSON-ом по неделям (/api/schedule) — читаем так же:
 # быстро, точно и любую неделю семестра. Значения — из кода сайта (типы занятий, звонки).
@@ -838,7 +925,7 @@ def resolve_range(kind: str, start: str | None = None, end: str | None = None, t
 class ScheduleJob:
     def __init__(self, out_dir: Path, group: str, sources: list[str], rep: mo.Reporter, control: mo.Control,
                  urls: dict | None = None, pdf=True, use_system_proxy=False, page_delay=mo.PAGE_DELAY,
-                 creds=None, cookies=None, excel=None, profile: str | None = None):
+                 creds=None, cookies=None, excel=None, profile: str | None = None, source_settings=None):
         """profile — код группы чужого расписания: всё складывается в Расписание/Другие группы/<код>/, свои данные не трогаем."""
         self.profile = profile or None
         self.own = not self.profile
@@ -846,8 +933,9 @@ class ScheduleJob:
         self.group = resolve_group((group or "").strip())
         if not self.group:
             raise mo.MoodleError("не выбрана группа — укажите её в расписании («Группа и источники»)")
-        self.sources = [s for s in SOURCE_ORDER if s in sources]
-        self.urls = {k: (urls or {}).get(k) or SOURCES[k]["url"] for k in SOURCES}
+        self.catalog = source_catalog(source_settings) if source_settings is not None else SOURCES
+        self.sources = [s for s in self.catalog if s in sources]
+        self.urls = {k: (urls or {}).get(k) or v["url"] for k, v in self.catalog.items()}
         self.rep, self.control = rep, control
         self.pdf = pdf
         self.browser = mo.find_browser()
@@ -929,7 +1017,8 @@ class ScheduleJob:
         for src in self.sources:
             self.control.checkpoint()
             self.checked_weeks = None
-            self.rep.log(f"━━━ {SOURCES[src]['title']} ━━━")
+            title = self.catalog[src]["title"]
+            self.rep.log(f"━━━ {title} ━━━")
             try:
                 if src == "schedule" and self.urls[src] == SOURCES[src]["url"]:
                     lessons = self._run_sevsu(a, b, kind)
@@ -946,7 +1035,8 @@ class ScheduleJob:
                     lessons = self._run_weekly(src, a, b, kind)
                 else:
                     lessons = self._run_single(src, a, b)
-                self._store(src, a, b, lessons, weeks=self.checked_weeks)
+                extra = {"url": self.urls[src]} if src not in SOURCES else None
+                self._store(src, a, b, lessons, extra=extra, weeks=self.checked_weeks)
                 results[src] = len(lessons)
                 self.rep.log(f"  ✓ пар найдено: {len(lessons)}")
             except (mo.NetworkDown, mo.Stopped, KeyboardInterrupt):
@@ -954,7 +1044,7 @@ class ScheduleJob:
             except Exception as e:
                 results[src] = None
                 self.errors[src] = mo.describe_error(e) if not isinstance(e, GroupNotFound) else str(e)
-                self.rep.log(f"  ✗ {SOURCES[src]['title']}: {self.errors[src]}", "error")
+                self.rep.log(f"  ✗ {title}: {self.errors[src]}", "error")
         merged = self.write_outputs()
         self.stats["lessons"] = len(merged)
         published = self.site_info.get("published_until", "")
@@ -990,9 +1080,7 @@ class ScheduleJob:
         return None
 
     def _url(self, src, week=None, mon: date | None = None):
-        u = self.urls[src]
-        return (u.replace("{group}", group_slug(self.group)).replace("{week}", str(week if week is not None else ""))
-                 .replace("{date}", (mon or date.today()).isoformat()).replace("{monday}", (mon or date.today()).isoformat()))
+        return expand_source_url(self.urls[src], group_slug(self.group), week, mon or date.today())
 
     # ── Excel-таблица университета (https://www.sevsu.ru/univers/shedule/) ──
     # Файл на сайте могут заменить. Поэтому каждый раз сверяем скачанное с сохранённым (контрольная сумма):
@@ -1204,6 +1292,8 @@ class ScheduleJob:
         self.snapshot(src, f"{date.today():%Y-%m-%d}", url, html_text)
         lessons, _ = parse_lessons(html_text or "", src, a.year)
         if not lessons:
+            if src not in SOURCES:
+                raise mo.MoodleError("на странице не удалось распознать расписание")
             self.rep.log("  пары на странице не распознаны — сохранён снимок страницы «как на сайте» (папка «снимки»)", "warn")
         return [le for le in lessons if a.isoformat() <= le["date"] <= b.isoformat()]
 
@@ -1211,7 +1301,9 @@ class ScheduleJob:
         tmpl = self.urls[src]
         week_mode = "{week}" in tmpl
         n0, mon0 = None, monday(date.today())
-        if week_mode:
+        if week_mode and src not in SOURCES:
+            n0, mon0 = 1, academic_week1(a)
+        elif week_mode:
             cur_tmpl = re.sub(r"([?&])week=\{week\}&?", r"\1", tmpl).rstrip("?&")   # тот же адрес без номера недели
             cur_url = cur_tmpl.replace("{group}", self.group)
             html0, _ = self.fetch(cur_url)
@@ -1234,7 +1326,7 @@ class ScheduleJob:
             url = self._url(src, week, m)
             html_text, how = self.fetch(url)
             lessons, info = parse_lessons(html_text or "", src, m.year)
-            if lessons and week_mode:   # самопроверка: та ли неделя пришла
+            if lessons and week_mode and src in SOURCES:   # у зеркала возможна другая нумерация
                 got = monday(date.fromisoformat(min(le["date"] for le in lessons)))
                 if got != m:
                     shift = (m - got).days // 7
@@ -1245,14 +1337,23 @@ class ScheduleJob:
                     lessons, info = parse_lessons(html_text or "", src, m.year)
             label = f"{m:%Y-%m-%d}" + (f"_неделя_{week}" if week is not None else "")
             self.snapshot(src, label, url, html_text)
+            if src not in SOURCES:
+                if self.checked_weeks is None:
+                    self.checked_weeks = set()
+                if lessons and all(m.isoformat() <= le["date"] <= (m + timedelta(days=6)).isoformat() for le in lessons):
+                    self.checked_weeks.add(m)
+                else:
+                    lessons = []
             wk = [le for le in lessons if a.isoformat() <= le["date"] <= b.isoformat()]
             self.rep.log(f"  неделя {m:%d.%m}–{m + timedelta(days=6):%d.%m}: пар {len(wk)}")
             out += wk
             empty_run = 0 if wk else empty_run + 1
-            if kind == "semester" and empty_run >= 3 and out:
+            if src in SOURCES and kind == "semester" and empty_run >= 3 and out:
                 self.rep.log("  три недели подряд без пар — похоже, семестр закончился")
                 break
             m += timedelta(days=7)
+        if src not in SOURCES and not self.checked_weeks:
+            raise mo.MoodleError("на странице не удалось подтвердить расписание за выбранные недели")
         return out
 
 
@@ -1566,8 +1667,9 @@ class ScheduleJob:
                 old = json.load(f)
         except (OSError, ValueError):
             pass
-        if not isinstance(old, dict) or not same_group(str(old.get("group") or ""), self.group):
-            old = {}                        # файл остался от прежней группы (группу сменили) — его пары и «отвеченные даты» не наши
+        if (not isinstance(old, dict) or not same_group(str(old.get("group") or ""), self.group)
+                or (src not in SOURCES and old.get("url") != self.urls[src])):
+            old = {}
         spans = [(a, b)] if weeks is None else [(max(a, m), min(b, m + timedelta(days=6))) for m in weeks]
         updated = [(start.isoformat(), end.isoformat()) for start, end in spans if start <= end]
         keep = [le for le in old.get("lessons", []) if not any(start <= le["date"] <= end for start, end in updated)]
@@ -1578,7 +1680,7 @@ class ScheduleJob:
         mo.write_text_atomic(p, json.dumps(data, ensure_ascii=False, indent=1))
 
     def write_outputs(self) -> list:
-        return build_outputs(self.root, self.group, self.site_info, self.own)
+        return build_outputs(self.root, self.group, self.site_info, self.own, catalog=self.catalog)
 
 
 def saved_group(root: Path) -> str:
@@ -1600,10 +1702,11 @@ def saved_group(root: Path) -> str:
         return ""
 
 
-def build_outputs(root: Path, group: str, site_info: dict | None = None, own: bool = True) -> list:
+def build_outputs(root: Path, group: str, site_info: dict | None = None, own: bool = True, catalog=None) -> list:
     """Из сохранённых по источникам данных (data/*.json) собирает итог: schedule.json, офлайн-страницу и .ics."""
     root = Path(root)
-    merged = load_merged(root, group)
+    catalog = SOURCES if catalog is None else catalog
+    merged = load_merged(root, group, catalog=catalog)
     meta_p = root / "data" / "meta.json"
     try:
         with mo.fopen(meta_p, "r", encoding="utf-8") as f:
@@ -1621,11 +1724,12 @@ def build_outputs(root: Path, group: str, site_info: dict | None = None, own: bo
     except (OSError, ValueError):
         streams = []
     meta = {"group": site.get("group_name") or group, "generated": datetime.now().strftime("%d.%m.%Y %H:%M"),
-            "changed": site.get("changed", ""), "streams": streams,
-            "published_until": site.get("published_until", ""), "own": bool(own),
-            "sources": {**{k: SOURCES[k]["title"] for k in SOURCE_ORDER}, IMPORT_SRC: "файл расписания от другого человека"},
-            "short": {**{k: SOURCES[k]["short"] for k in SOURCE_ORDER}, IMPORT_SRC: "Из файла"},
-            "sites": source_sites(group)}
+            "changed": site.get("changed", "") if "schedule" in catalog else "",
+            "streams": streams if "schedule" in catalog else [],
+            "published_until": site.get("published_until", "") if "schedule" in catalog else "", "own": bool(own),
+            "sources": {**{k: v["title"] for k, v in catalog.items()}, IMPORT_SRC: "файл расписания от другого человека"},
+            "short": {**{k: v["short"] for k, v in catalog.items()}, IMPORT_SRC: "Из файла"},
+            "sites": source_sites(group, catalog)}
     mo.write_text_atomic(root / "index.html", render_viewer(merged, meta))
     mo.write_text_atomic(root / "raspisanie.ics", render_ics(merged, group))
     mo.write_text_atomic(root / "schedule.json", json.dumps({"meta": meta, "lessons": merged}, ensure_ascii=False))
@@ -1651,12 +1755,14 @@ def _merge_ranges(rs: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(a, b) for a, b in out]
 
 
-def load_merged(root: Path, group: str = "") -> list:
+def load_merged(root: Path, group: str = "", catalog=None) -> list:
     """Пары из всех источников папки. group — чья это папка: файл источника, записанный для другой группы
     (осталось после смены своей группы), пропускается — иначе в расписании смешались бы две группы."""
     by_key = {}
     loaded = {}
-    for src in SOURCE_ORDER + [IMPORT_SRC]:
+    catalog = SOURCES if catalog is None else catalog
+    order = [k for k in catalog if k != "excel"] + (["excel"] if "excel" in catalog else []) + [IMPORT_SRC]
+    for src in order:
         try:
             with mo.fopen(root / "data" / f"{src}.json", "r", encoding="utf-8") as f:
                 d = json.load(f)
@@ -1664,15 +1770,17 @@ def load_merged(root: Path, group: str = "") -> list:
             continue
         if not isinstance(d, dict) or (group and not same_group(str(d.get("group") or ""), group)):
             continue
+        if src not in SOURCES and src != IMPORT_SRC and d.get("url") != catalog[src]["url"]:
+            continue
         loaded[src] = d
     # Excel — «план на семестр»: там, где другие источники уже отвечали (даже «пар нет»), главнее они
     # (отмены и переносы есть только на сайте), а Excel заполняет остальные даты.
-    covered = _merge_ranges([r for s_, d in loaded.items() if s_ not in ("excel", IMPORT_SRC) for r in _covered_of(d)])
+    covered = _merge_ranges([r for s_, d in loaded.items() if s_ in SOURCES and s_ != "excel" for r in _covered_of(d)])
 
     def in_covered(day: str) -> bool:
         return any(a <= day <= b for a, b in covered)
 
-    for src in SOURCE_ORDER + [IMPORT_SRC]:
+    for src in order:
         for le in loaded.get(src, {}).get("lessons", []):
             k = lesson_key(le)
             if k in by_key:
@@ -2340,11 +2448,11 @@ render();
 
 
 def run_cli(out_dir, group, sources, kind, start=None, end=None, pdf=True, rep=None, control=None, use_proxy=False,
-            urls=None, page_delay=mo.PAGE_DELAY, creds=None, cookies=None, excel=None):
+            urls=None, page_delay=mo.PAGE_DELAY, creds=None, cookies=None, excel=None, source_settings=None):
     rep = rep or mo.ConsoleReporter()
     control = control or mo.Control()
     job = ScheduleJob(out_dir, group, sources, rep, control, urls=urls, pdf=pdf, use_system_proxy=use_proxy,
-                      page_delay=page_delay, creds=creds, cookies=cookies, excel=excel)
+                      page_delay=page_delay, creds=creds, cookies=cookies, excel=excel, source_settings=source_settings)
     res = job.run(kind, start, end)
     if job.excel_out:
         try:
