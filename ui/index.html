@@ -303,6 +303,11 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .xl-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
 .srclist label{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line);cursor:pointer;font-size:13px}
 .srclist label:first-child{border-top:0}
+.sch-site-list{display:grid;gap:6px;margin:10px 0}
+.sch-site{display:grid;gap:3px;padding:9px 11px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.sch-site[href]{color:inherit;text-decoration:none}
+.sch-site[href]:is(:hover,:focus-visible){border-color:var(--accent)}
+.sch-site small{color:var(--muted);overflow-wrap:anywhere}
 .ranges{display:flex;flex-wrap:wrap;gap:6px}
 .ranges button{border:1px solid var(--line);background:var(--raised);border-radius:999px;padding:5px 11px;cursor:pointer;font-size:12.5px}
 .ranges button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -1482,8 +1487,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <div class="field"><label>Группа</label><select class="txt" id="schGrpSel"></select></div>
               <p class="hint" id="schPickHint"></p></details>
             <div class="srclist" id="schSources"></div>
-            <details class="adv"><summary>Адреса источников</summary><div id="schUrls"></div>
-              <p class="hint">В адресе можно использовать {group}, {week} (номер недели) и {date} (понедельник недели, ГГГГ-ММ-ДД).</p></details>
+            <details class="adv"><summary>Адреса источников</summary>
+              <div class="sch-site-list" id="schSites"></div>
+              <details class="adv"><summary>Изменить адреса загрузки</summary><div id="schUrls"></div>
+                <p class="hint">В адресе можно использовать {group}, {week} (номер недели) и {date} (понедельник недели, ГГГГ-ММ-ДД).</p>
+              </details>
+            </details>
           </div>
           <div class="panel own-only" id="schXl">
             <h3>Excel-таблица университета</h3>
@@ -5239,11 +5248,18 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#rdMod
 
 /* ── расписание ── */
 let SCH = null, schRange = "2weeks", GRP = null, schPending = "";
-async function schOpenSource(value){
+function schSourceUrl(value){
   try {
     const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol)) throw new Error();
-    const r = await api("/api/open_url", {url: url.href});
+    if (["http:", "https:"].includes(url.protocol)) return url.href;
+  } catch (e) {}
+  return "";
+}
+async function schOpenSource(value){
+  try {
+    const url = schSourceUrl(value);
+    if (!url) throw new Error();
+    const r = await api("/api/open_url", {url});
     if (!r.ok) throw new Error();
   } catch (e) {
     toast("Не удалось открыть источник расписания", "bad");
@@ -5278,7 +5294,14 @@ async function loadSchedule(reloadFrame = true){
   if (!GRP) loadGroups();
   $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => [k, SCH.titles[k]]).map(([k, t]) => `<label><span class="sw-t"><input type="checkbox" data-src="${k}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(t)}${SCH.auth && SCH.auth[k] && !SCH.has_creds ? '<br><small class="muted">войдите в программе с «Запомнить меня» — логин и пароль те же, что в Moodle</small>' : ""}</span></label>`).join("");
   schXlRender();
-  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label>${esc(k)}</label><input class="txt" data-url="${k}" value="${esc(u)}"><button type="button" class="btn" data-open-src="${k}" ${SCH.sites[k] ? "" : "disabled"}>Открыть на сайте</button></div>`).join("");
+  $("#schSites").innerHTML = Object.keys(SCH.urls).map(k => {
+    const url = schSourceUrl(SCH.sites[k]);
+    const title = esc(SCH.short[k] || k);
+    return url
+      ? `<a class="sch-site" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><b>${title} ↗</b><small>${esc(url)}</small></a>`
+      : `<div class="sch-site"><b>${title}</b><small>Выберите группу, чтобы открыть сайт</small></div>`;
+  }).join("");
+  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label for="schUrl-${esc(k)}">${esc(SCH.short[k] || k)}</label><input class="txt" id="schUrl-${esc(k)}" data-url="${esc(k)}" value="${esc(u)}" spellcheck="false" autocapitalize="off"></div>`).join("");
   $("#schPdf").checked = SCH.pdf; $("#schAuto").checked = SCH.auto; $("#schAutoRange").value = SCH.auto_range || "2weeks";
   const ru = d => d.split("-").reverse().join(".");
   $("#schInfo").textContent = cur.saved ? `сохранено ${cur.updated} · пар: ${cur.count} · ${ru(cur.first)} — ${ru(cur.last)}` : "";
@@ -5298,9 +5321,11 @@ async function loadSchedule(reloadFrame = true){
   $("#schEmpty").classList.toggle("hidden", cur.saved && !(!other && SCH.need_group)); $("#schFrame").classList.toggle("hidden", !cur.saved || (!other && SCH.need_group));
   if (cur.saved && (reloadFrame || $("#schFrame").dataset.dir !== cur.dir)) { $("#schFrame").dataset.dir = cur.dir; $("#schFrame").src = fileUrl(cur.dir + "/index.html") + "?v=" + Date.now() + themeHash(); }
 }
-$("#schUrls").addEventListener("click", e => {
-  const key = e.target.closest("[data-open-src]")?.dataset.openSrc;
-  if (key && SCH?.sites[key]) schOpenSource(SCH.sites[key]);
+$("#schSites").addEventListener("click", e => {
+  const link = e.target.closest("a[href]");
+  if (!link || ANDROID || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  schOpenSource(link.href);
 });
 /* открыть настройки расписания на нужном поле: на телефоне они — лист поверх расписания (прокрутка скрытого блока ничего не давала) */
 function schGoTo(sel){
