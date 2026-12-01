@@ -5301,7 +5301,7 @@ async function loadSchedule(reloadFrame = true){
       ? `<a class="sch-site" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><b>${title} ↗</b><small>${esc(url)}</small></a>`
       : `<div class="sch-site"><b>${title}</b><small>Выберите группу, чтобы открыть сайт</small></div>`;
   }).join("");
-  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label for="schUrl-${esc(k)}">${esc(SCH.short[k] || k)}</label><input class="txt" id="schUrl-${esc(k)}" data-url="${esc(k)}" value="${esc(u)}" spellcheck="false" autocapitalize="off"></div>`).join("");
+  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label for="schUrl-${esc(k)}">${esc(SCH.short[k] || k)}</label><input class="txt" id="schUrl-${esc(k)}" data-schedule-source="${esc(k)}" value="${esc(u)}" spellcheck="false" autocapitalize="off"></div>`).join("");
   $("#schPdf").checked = SCH.pdf; $("#schAuto").checked = SCH.auto; $("#schAutoRange").value = SCH.auto_range || "2weeks";
   const ru = d => d.split("-").reverse().join(".");
   $("#schInfo").textContent = cur.saved ? `сохранено ${cur.updated} · пар: ${cur.count} · ${ru(cur.first)} — ${ru(cur.last)}` : "";
@@ -5323,7 +5323,7 @@ async function loadSchedule(reloadFrame = true){
 }
 $("#schSites").addEventListener("click", e => {
   const link = e.target.closest("a[href]");
-  if (!link || ANDROID || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (!link || (ANDROID && !IS_APK()) || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   schOpenSource(link.href);
 });
@@ -5441,7 +5441,7 @@ $("#schXlInput").onchange = async () => {
 };
 $("#schXlAuto").onclick = async () => { await api("/api/schedule/excel/auto", {}); toast("Программа подберёт файл сама", "ok"); loadSchedule(false); };
 function schPayload(start){
-  const urls = {}; $$("#schUrls [data-url]").forEach(i => urls[i.dataset.url] = i.value.trim());
+  const urls = {}; $$("#schUrls [data-schedule-source]").forEach(i => urls[i.dataset.scheduleSource] = i.value.trim());
   return {schedule_group: $("#schGroup").value.trim(), schedule_sources: $$("#schSources [data-src]").filter(i => i.checked).map(i => i.dataset.src),
           schedule_urls: urls, schedule_pdf: $("#schPdf").checked, schedule_auto: $("#schAuto").checked, schedule_auto_range: $("#schAutoRange").value, start,
           range: schRange, from: $("#schFrom").value, to: $("#schTo").value};
