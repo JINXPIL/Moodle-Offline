@@ -1129,6 +1129,7 @@ class MoodleClient:
         })
         self._probe_s = requests.Session()
         self._probe_s.trust_env = use_system_proxy
+        self.probe_detail = ""
         self.sesskey = None
         self.creds = None              # (логин, пароль) в памяти — для повторного входа, если сессия истекла
         self.relogin_cb = None         # функция, которая спросит пароль (консоль), если его нет в памяти
@@ -1199,21 +1200,40 @@ class MoodleClient:
 
     # ── проверка связи ──────────────────────────────────────────────────────
     def probe(self, timeout=15):
-        """Лёгкий запрос к странице входа. → (ok | slow | down, время ответа).
-        down — сайт не отвечает или отдаёт 502/504 (сервер «лежит»); slow — медленно (>3 с) или ошибки 5xx."""
+        """Проверка страницы входа, включая ответ прокси с заглушкой вместо Moodle."""
+        self.probe_detail = ""
         t0 = time.monotonic()
         try:
-            r = self._probe_s.get(self.base + "/login/index.php", timeout=(10, timeout), stream=True,
-                                  allow_redirects=False, headers={"User-Agent": USER_AGENT,
-                                                                  "Accept-Language": "ru-RU,ru;q=0.9"})
-            r.close()
+            with self._probe_s.get(self.base + "/login/index.php", timeout=(10, timeout), stream=True,
+                                   allow_redirects=False, headers={"User-Agent": USER_AGENT,
+                                                                   "Accept-Language": "ru-RU,ru;q=0.9"}) as r:
+                status = r.status_code
+                server = r.headers.get("Server", "").lower()
+                location = r.headers.get("Location", "").lower()
+                body = (next(r.iter_content(chunk_size=8192), b"").lower()
+                        if status < 300 or status in (401, 403, 451) else b"")
         except Exception:
             return "down", None
         dt = time.monotonic() - t0
-        if r.status_code in SERVER_DOWN_STATUS:
+        guard = ("ddos-guard" in server or b"ddos-guard" in body)
+        deny = any(marker in body for marker in (
+            b"access denied", b"access restricted", b"checking your browser", b"captcha-delivery",
+            b"ip address is blocked", b"your ip is blocked", b"has been blocked",
+            "доступ заблокирован".encode(), "доступ ограничен".encode(), "ip-адрес заблокирован".encode(),
+        ))
+        if (guard and (status in (401, 403, 451) or deny)) or (
+                300 <= status < 400 and "ddos-guard" in location):
+            self.probe_detail = "Доступ заблокирован DDoS-Guard"
             return "down", dt
-        if r.status_code >= 500:
+        if status in (401, 403, 451):
+            self.probe_detail = f"Сайт отклонил запрос (HTTP {status})"
+            return "down", dt
+        if status in SERVER_DOWN_STATUS:
+            return "down", dt
+        if status >= 500:
             return "slow", dt
+        if status >= 400:
+            return "down", dt
         return ("ok" if dt < 3 else "slow"), dt
 
     def wait_for_server(self, reason: str) -> bool:
@@ -1229,7 +1249,7 @@ class MoodleClient:
                 return False
             self.control.sleep(random.uniform(*SERVER_PING_EVERY))
             status, dt = self.probe()
-            self.rep.net_status(status, "" if dt is None else f"{dt:.1f} с")
+            self.rep.net_status(status, self.probe_detail or ("" if dt is None else f"{dt:.1f} с"))
             if status != "down":
                 waited = time.monotonic() - t0
                 self.rep.log(f"▶ Сервер снова доступен (ждали {fmt_dur(waited)}) — продолжаю с того же места.")
@@ -4863,8 +4883,8 @@ def cli_main(argv=None) -> int:
     p.add_argument("--import-data", metavar="ПАПКА",
                    help="перенести данные прошлой версии (папка со старым .exe или её `.moodle_offline`) и выйти")
     p.add_argument("--data-info", action="store_true", help="показать, где хранятся данные программы, и выйти")
-    p.add_argument("--schedule", nargs="?", const="2weeks", choices=("week", "next", "2weeks", "month", "semester", "custom"),
-                   help="сохранить расписание для офлайна: week, next, 2weeks (по умолчанию), month, semester, custom")
+    p.add_argument("--schedule", nargs="?", const="2weeks", choices=("week", "next", "2weeks", "month", "session", "semester", "custom"),
+                   help="сохранить расписание для офлайна: week, next, 2weeks (по умолчанию), month, session, semester, custom")
     p.add_argument("--from", dest="date_from", help="начало периода для --schedule custom, ГГГГ-ММ-ДД")
     p.add_argument("--to", dest="date_to", help="конец периода для --schedule custom, ГГГГ-ММ-ДД")
     p.add_argument("--group", help="группа для расписания, например ib-b-25-2-o")

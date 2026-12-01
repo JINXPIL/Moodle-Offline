@@ -4,6 +4,7 @@
 - после смены своей группы пары прежней группы оставались в расписании (и её название — в заголовке);
 - группа, которой нет на сайте, оставляла пустую запись в списке «Другие группы»."""
 import os, sys, json, shutil, tempfile, threading, time, urllib.request, urllib.error
+from datetime import date
 from pathlib import Path
 import _root
 from mock_schedule import MockSchedule, patch, GROUPS
@@ -111,6 +112,51 @@ try:
     d = OUT / "Расписание" / "data" / "schedule.json"; j = json.loads(d.read_text(encoding="utf-8")); j["group"] = "ib-b-25-2-o"; d.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
     s = call("/api/schedule")
     check("группа без явного выбора берётся из сохранённого расписания (старые установки не теряют своё)", s.get("group") == "ib-b-25-2-o" and APP.settings.get("schedule_group") == "ib-b-25-2-o", str(s.get("group")))
+
+    check("зимняя сессия охватывает январские недели",
+          sched.resolve_range("session", today=date(2026, 12, 2)) == (date(2026, 12, 1), date(2027, 1, 31)))
+    check("ссылка источника содержит код группы, а не шаблон",
+          s["sites"]["schedule"].endswith("/groups/ib-b-25-2-o"))
+    opened = []
+    old_android, old_open = gui.ANDROID, gui.android.open_url
+    try:
+        gui.ANDROID = True
+        gui.android.open_url = lambda url: opened.append(url) or True
+        target = s["sites"]["timetable"]
+        response = call("/api/open_url", {"url": target})
+        check("источник расписания передаётся Android как внешний адрес", response["ok"] and opened == [target])
+    finally:
+        gui.ANDROID, gui.android.open_url = old_android, old_open
+    personal = """<h3>Понедельник • 11 января</h3>
+    <ol start="2"><li>I подгруппа:<br>Электротехника. Зачет, Иванов И. И. (VII-A-36)</li></ol>
+    <h3>Вторник • 12 января</h3><p>В этот день нет занятий</p>
+    <h3>Среда • 13 января</h3><ol><li>Теория информации. Зачет дифференцированный, Иванов И. И.</li></ol>
+    <h3>Четверг • 14 января</h3><p>В этот день нет занятий</p>
+    <h3>Пятница • 15 января</h3><ol><li value="6">Защита программ. Консультация перед экзаменом, Иванов И. И.</li></ol>
+    <h3>Суббота • 16 января</h3><p>В этот день нет занятий</p>"""
+    j = sched.ScheduleJob(OUT, "ib-b-25-2-o", ["schedule"], APP.rep, mo.Control(), pdf=False, page_delay=(0, 0))
+    parsed = j._personal_week(personal, date(2027, 1, 11)) or []
+    check("личное расписание: виды сессии, номер пары и подгруппа из HTML",
+          [(p["type"], p["kind"], p["pair"], p["subgroup"]) for p in parsed] == [
+              ("Зачёт", "exam", 2, "1"), ("Дифференцированный зачёт", "exam", 1, ""),
+              ("Консультация перед экзаменом", "exam", 6, "")], str(parsed))
+    check("личное расписание: смешанные даты не принимаются",
+          j._personal_week(personal.replace("16 января", "23 января"), date(2027, 1, 11)) is None)
+
+    exam = {"date": "2027-01-18", "n": 5, "lesson": "Защита программ и данных", "type": "6", "subgroup": 1}
+    old_exam = dict(exam, date="2027-01-25", lesson="Физические основы защиты информации")
+    M.week_rows.update({21: [exam], 22: [old_exam]})
+    j.run("custom", "2027-01-18", "2027-01-31")
+    downloaded = sched.load_merged(j.root, j.group)
+    check("зачёты и экзамены за пределами списка опубликованных недель запрашиваются напрямую",
+          all((w, "no-cache") in M.week_requests for w in (21, 22)) and
+          {p["date"] for p in downloaded if p["kind"] == "exam"} == {"2027-01-18", "2027-01-25"})
+    # Неделя 21 в ответе за неделю 22, даже если одна из записей датирована правильно.
+    M.week_rows.update({21: None, 22: [exam, dict(old_exam, lesson="Подмешанная запись")]})
+    j.run("custom", "2027-01-18", "2027-01-31")
+    check("сбой и смешанный ответ не перезаписывают сохранённые недели",
+          sched.load_merged(j.root, j.group) == downloaded and M.week_requests[-3:] ==
+          [(21, "no-cache"), (22, "no-cache"), (22, "no-cache")])
 finally:
     M.stop()
 print("FAILS:", FAILS); sys.exit(1 if FAILS else 0)
