@@ -1501,12 +1501,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
             <h3>Период для офлайна</h3>
             <div class="ranges" id="schRanges">
               <button data-r="week">Эта неделя</button><button data-r="next">Следующая</button><button data-r="2weeks" class="on">2 недели</button>
-              <button data-r="month">Месяц</button><button data-r="semester">До конца семестра</button><button data-r="custom">Свой период</button></div>
+              <button data-r="month">Месяц</button><button data-r="session">Сессия</button><button data-r="semester">До конца семестра</button><button data-r="custom">Свой период</button></div>
             <div class="times hidden" id="schCustom"><span class="hint" style="margin:0">с</span><input type="date" id="schFrom"><span class="hint" style="margin:0">по</span><input type="date" id="schTo"></div>
             <div class="row" style="margin-top:8px"><div class="lbl">Снимки страниц в PDF<small>каждая неделя — «как на сайте»</small></div><label class="sw-t"><input type="checkbox" id="schPdf"><span></span></label></div>
             <div class="row"><div class="lbl">Обновлять при синхронизации<small id="schAutoSmall">и ночью тоже</small></div><label class="sw-t"><input type="checkbox" id="schAuto"><span></span></label></div>
             <div class="row"><div class="lbl">Насколько вперёд обновлять<small>«до конца семестра» — больше запросов к сайту, зато новые недели подтянутся сами</small></div>
-              <select id="schAutoRange" class="txt" style="max-width:190px"><option value="2weeks">2 недели</option><option value="month">Месяц</option><option value="semester">До конца семестра</option></select></div>
+              <select id="schAutoRange" class="txt" style="max-width:190px"><option value="2weeks">2 недели</option><option value="month">Месяц</option><option value="session">Сессия</option><option value="semester">До конца семестра</option></select></div>
             <div class="hint hidden" id="schLimit" style="margin:6px 0 0"></div>
             <button class="btn primary big" id="schSave" style="margin-top:10px">Сохранить для офлайна</button>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
@@ -3095,7 +3095,10 @@ $("#dockClose").onclick = closeDock;
 /* просмотрщик расписания (рамка) просит открыть настройки программы — его строка «Расписание · настройки» при одном расписании скрыта */
 addEventListener("message", e => {
   const f = $("#schFrame");
-  if (e.origin === location.origin && f && e.source === f.contentWindow && e.data && e.data.moSched === "settings") { if (NARROW.matches) schSide(true); else schGoTo("#schBook"); }
+  if (e.origin === location.origin && f && e.source === f.contentWindow && e.data) {
+    if (e.data.moSched === "settings") { if (NARROW.matches) schSide(true); else schGoTo("#schBook"); }
+    if (e.data.moSched === "source") schOpenSource(e.data.url);
+  }
 });
 const schSide = open => { $("#scheduleView").classList.toggle("side-open", !!open); if (open) $("#scheduleView .side").scrollTop = 0; };
 $("#schToSettings").onclick = () => schSide(true);
@@ -4977,7 +4980,7 @@ $("#csSave").onclick = async () => {
 
 
 /* ── таймер: проверка «жив ли Moodle» и автообновление ── */
-let WT = null, WCHK = {interval: 30};
+let WT = null, WCHK = {interval: 900};
 const WSEC = n => n < 60 ? n + " с" : n < 3600 ? Math.round(n / 60) + " мин" : +(n / 3600).toFixed(1) + " ч";
 const WMIN = n => n < 60 ? n + " мин" : n % 1440 === 0 ? n / 1440 + " дн." : +(n / 60).toFixed(1) + " ч";
 function wtOpts(el, list, cur, fmt){ const v = [...new Set([...list, cur])].sort((a, b) => a - b); el.innerHTML = v.map(x => `<option value="${x}" ${x === cur ? "selected" : ""}>${fmt(x)}</option>`).join(""); }
@@ -5236,6 +5239,16 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#rdMod
 
 /* ── расписание ── */
 let SCH = null, schRange = "2weeks", GRP = null, schPending = "";
+async function schOpenSource(value){
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error();
+    const r = await api("/api/open_url", {url: url.href});
+    if (!r.ok) throw new Error();
+  } catch (e) {
+    toast("Не удалось открыть источник расписания", "bad");
+  }
+}
 let SCH_VIEW = (() => { try { return localStorage.getItem("mo_sch_view") || "own"; } catch (e) { return "own"; } })();   // какое расписание показано: own — своё, иначе код чужой группы
 const schProfs = () => (SCH && SCH.profiles) || [];
 const schProf = () => schProfs().find(p => p.id === SCH_VIEW) || schProfs()[0] || null;
@@ -5265,7 +5278,7 @@ async function loadSchedule(reloadFrame = true){
   if (!GRP) loadGroups();
   $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => [k, SCH.titles[k]]).map(([k, t]) => `<label><span class="sw-t"><input type="checkbox" data-src="${k}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(t)}${SCH.auth && SCH.auth[k] && !SCH.has_creds ? '<br><small class="muted">войдите в программе с «Запомнить меня» — логин и пароль те же, что в Moodle</small>' : ""}</span></label>`).join("");
   schXlRender();
-  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label>${esc(k)}</label><input class="txt" data-url="${k}" value="${esc(u)}"></div>`).join("");
+  $("#schUrls").innerHTML = Object.entries(SCH.urls).map(([k, u]) => `<div class="field"><label>${esc(k)}</label><input class="txt" data-url="${k}" value="${esc(u)}"><button type="button" class="btn" data-open-src="${k}" ${SCH.sites[k] ? "" : "disabled"}>Открыть на сайте</button></div>`).join("");
   $("#schPdf").checked = SCH.pdf; $("#schAuto").checked = SCH.auto; $("#schAutoRange").value = SCH.auto_range || "2weeks";
   const ru = d => d.split("-").reverse().join(".");
   $("#schInfo").textContent = cur.saved ? `сохранено ${cur.updated} · пар: ${cur.count} · ${ru(cur.first)} — ${ru(cur.last)}` : "";
@@ -5273,7 +5286,7 @@ async function loadSchedule(reloadFrame = true){
   const lim = $("#schLimit");   // сайт выложил расписание не до конца семестра — говорим об этом прямо
   const pub = other ? "" : (SCH.published_until || "");
   lim.classList.toggle("hidden", !pub);
-  if (pub) lim.textContent = `На сайте СевГУ расписание этой группы выложено до ${ru(pub)}. Всё, что позже, программа сохранит, когда сайт его покажет (нажмите «Сохранить для офлайна» позже или оставьте автообновление включённым).`;
+  if (pub) lim.textContent = `Последняя известная неделя на сайте группы заканчивается ${ru(pub)}. Чтобы проверить более поздние даты, выберите «Сессия» или «Свой период» и сохраните расписание.`;
   if (!other && SCH.need_group) $("#schEmpty").innerHTML = `Сначала выберите свою группу — программа скачает её расписание.<br><button class="btn primary" id="schPickGroup">Выбрать группу</button>`;
   else $("#schEmpty").textContent = other ? "Расписание этой группы не сохранено. Нажмите «Обновить с сайта» в блоке «Другие группы» ниже."
     : "Расписание ещё не сохранено. Выберите период в блоке «Период для офлайна» и нажмите «Сохранить для офлайна».";
@@ -5285,6 +5298,10 @@ async function loadSchedule(reloadFrame = true){
   $("#schEmpty").classList.toggle("hidden", cur.saved && !(!other && SCH.need_group)); $("#schFrame").classList.toggle("hidden", !cur.saved || (!other && SCH.need_group));
   if (cur.saved && (reloadFrame || $("#schFrame").dataset.dir !== cur.dir)) { $("#schFrame").dataset.dir = cur.dir; $("#schFrame").src = fileUrl(cur.dir + "/index.html") + "?v=" + Date.now() + themeHash(); }
 }
+$("#schUrls").addEventListener("click", e => {
+  const key = e.target.closest("[data-open-src]")?.dataset.openSrc;
+  if (key && SCH?.sites[key]) schOpenSource(SCH.sites[key]);
+});
 /* открыть настройки расписания на нужном поле: на телефоне они — лист поверх расписания (прокрутка скрытого блока ничего не давала) */
 function schGoTo(sel){
   if (NARROW.matches) schSide(true);
@@ -5410,7 +5427,12 @@ $("#schSave").onclick = async () => { const p = schPayload(true); if (!p.schedul
   const r = await api("/api/schedule/save", p); if (!r.ok) { if (r.need_group) schGoGroup(); return toast(r.error || "Не удалось начать", "bad"); } showDock(); toast("Сохраняю расписание…"); };
 ["#schPdf", "#schAuto", "#schAutoRange"].forEach(id => $(id).onchange = () => api("/api/schedule/save", schPayload(false)));
 $("#schGroup").onchange = () => schSetGroup($("#schGroup").value.trim());
-$("#schOpen").onclick = () => api("/api/open", {path: schDirNow() + "/index.html"}).then(r => { if (!r.ok) toast("Сначала сохраните расписание", "bad"); });
+$("#schOpen").onclick = () => {
+  if (!(schProf() || SCH)?.saved) return toast("Сначала сохраните расписание", "bad");
+  const path = schDirNow() + "/index.html";
+  if (ANDROID) return openUrl(location.origin + fileUrl(path) + themeHash());
+  return api("/api/open", {path}).then(r => { if (!r.ok) toast("Не удалось открыть расписание", "bad"); });
+};
 $("#schIcs").onclick = () => api("/api/open", {path: schDirNow() + "/raspisanie.ics"}).then(r => { if (!r.ok) toast("Сначала сохраните расписание", "bad"); else toast("Откроется программа календаря — подтвердите импорт"); });
 $("#schSnaps").onclick = () => api("/api/open", {path: schDirNow() + "/снимки"}).then(r => { if (!r.ok) toast("Снимков пока нет", "bad"); });
 

@@ -24,6 +24,8 @@ class MockSchedule:
         self.port = port
         self.log = []
         self.srv = None
+        self.week_rows = {}
+        self.week_requests = []
 
     @property
     def url(self) -> str:
@@ -61,8 +63,14 @@ class MockSchedule:
                     return self._send(200, {"ok": True, "subgroups": []})
                 if u.path == "/api/schedule":
                     name, wk = q.get("group", ""), int(q.get("week", "0") or 0)
+                    outer.week_requests.append((wk, self.headers.get("Cache-Control")))
                     if name not in GROUPS.values():
                         return self._send(200, {"ok": False, "error": "группа не найдена"})
+                    if wk in outer.week_rows:
+                        rows = outer.week_rows[wk]
+                        if rows is None:
+                            return self._send(200, {"ok": False, "error": "расписание временно недоступно"})
+                        return self._send(200, {"ok": True, "schedule": rows})
                     mon = week1() + timedelta(days=7 * (wk - 1))
                     ls = [{"date": (mon + timedelta(days=d)).isoformat() + "T00:00:00", "n": n, "lesson": f"{subj} · {name}", "type": 0,
                            "teacher": "Иванов И.И.", "location": "А-101", "subgroup": 0}

@@ -1,8 +1,11 @@
 """Таймер проверки Moodle и автообновление: настройки, окна, упал/ожил, «пора ли», замок, сверка диска."""
 import json, os, sys, tempfile, time
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 import _root
+from requests import Response
 import watch as w, news
 import moodle_offline as mo
 
@@ -14,7 +17,8 @@ def check(name, cond, extra=""):
 # ── настройки ──
 d = w.normalize(None)
 check("по умолчанию: проверка включена, автообновление выключено", d["check"]["enabled"] and not d["auto"]["enabled"])
-check("по умолчанию интервал 30 с, окно круглосуточно", d["check"]["interval"] == 30 and w.describe_window(d["check"]["window"]) == "каждый день, круглосуточно")
+check("по умолчанию интервал 15 минут, окно круглосуточно", d["check"]["interval"] == 900 and w.describe_window(d["check"]["window"]) == "каждый день, круглосуточно")
+check("в списке доступны 10, 15 и 20 минут", {600, 900, 1200}.issubset(w.INTERVALS))
 check("уведомление «ожил» вкл, «упал» выкл", d["check"]["notify_up"] and not d["check"]["notify_down"])
 d = w.normalize({"check": {"interval": 5, "down_after": 99}, "auto": {"every": 1, "retry": 1, "scope": "zzz", "courses": ["3", 3, "x", 5, None]}})
 check("интервал не быстрее 30 с, down_after ≤ 10", d["check"]["interval"] == 30 and d["check"]["down_after"] == 10)
@@ -35,6 +39,24 @@ check("старое автообновление продолжает обнов
       w.normalize({"auto": {"enabled": True}})["auto"]["sections"] == ["courses"])
 check("набор разделов очищается и приводится к порядку обработки",
       w.normalize({"auto": {"sections": ["grades", "courses", "grades", "unknown"]}})["auto"]["sections"] == ["courses", "grades"])
+
+client = mo.MoodleClient("https://moodle.example")
+for code, body, server, expected, detail in (
+    (403, b"Access denied", "ddos-guard", "down", "DDoS-Guard"),
+    (200, b"<title>DDoS-Guard</title>Your IP address has been blocked", "", "down", "DDoS-Guard"),
+    (200, b"<title>Moodle</title><form id='login'></form>", "ddos-guard", "ok", ""),
+    (200, b"<title>Moodle</title>", "", "ok", ""),
+    (403, b"Forbidden", "", "down", "HTTP 403"),
+    (502, b"Bad Gateway", "", "down", ""),
+):
+    reply = Response()
+    reply.status_code = code
+    reply.headers["Server"] = server
+    reply.raw = BytesIO(body)
+    with patch.object(client._probe_s, "get", return_value=reply):
+        state, _ = client.probe()
+    check(f"проверка Moodle: HTTP {code}, {body[:50]!r}",
+          state == expected and (detail in client.probe_detail if detail else not client.probe_detail))
 
 # ── in_window / next_open ──
 def dt(s): return datetime.strptime(s, "%Y-%m-%d %H:%M")      # 2026-11-09 — понедельник
@@ -118,7 +140,7 @@ check("после незавершённого запуска действует
       due(daily, {**night_run, "running": True}, dt(f"{mon} 23:30"))[0])
 cfg = w.normalize({"auto": {"enabled": True}})
 s = w.summary(cfg, {"auto": {}, "check": {}}, now)
-check("summary: подписи", "каждые 30 с" in s["check"] and "раз в 6 ч" in s["auto"] and "следующее" in s["auto"], str(s))
+check("summary: подписи", "каждые 15 мин" in s["check"] and "раз в 6 ч" in s["auto"] and "следующее" in s["auto"], str(s))
 check("summary: всё выключено", "выключена" in w.summary(w.normalize({"check": {"enabled": False}}), {"auto": {}, "check": {}}, now)["check"])
 
 # ── состояние и замок ──

@@ -460,7 +460,7 @@ class App:
             st, dt = client.probe()
             if self.shutdown.is_set():
                 return {"ok": False}
-            self.set_net(st, "" if dt is None else f"{dt:.1f} с", dt)
+            self.set_net(st, getattr(client, "probe_detail", "") or ("" if dt is None else f"{dt:.1f} с"), dt)
             if not manual:
                 self.watch_feed(st)
             return {"ok": True, "net": self.net}
@@ -483,7 +483,7 @@ class App:
         return now - self.last_poll > WINDOW_SILENCE_LIMIT
 
     def heartbeat_loop(self):
-        """Светофор: лёгкий запрос к сайту по таймеру из настроек (по умолчанию раз в 30 с, во время загрузки — не чаще раза в минуту).
+        """Светофор: запрос к сайту по таймеру из настроек (по умолчанию раз в 15 минут).
         Заодно раз в 5 с проверяем, открыто ли окно (если закрыли и ничего не качается — выходим) и не пора ли автообновление."""
         next_probe = 0.0
         while not self.shutdown.is_set():
@@ -505,9 +505,7 @@ class App:
                         with self.lock:
                             if not self.probe_lock.locked():
                                 self.net["paused"] = "проверка выключена" if not chk["enabled"] else "вне заданного времени"
-                    interval = chk["interval"] if chk["enabled"] else 60
-                    if waiting:
-                        interval = min(interval, 300)
+                    interval = chk["interval"] if chk["enabled"] else watch.DEFAULT_INTERVAL
                     if self.job_state != "idle":
                         interval = max(interval, HEARTBEAT_BUSY)
                     next_probe = time.monotonic() + interval
@@ -1590,6 +1588,7 @@ class App:
                 "auth": {k: bool(v.get("auth")) for k, v in sched.SOURCES.items()}, "has_creds": self._el_creds() is not None,
                 "urls": {k: (st.get("schedule_urls") or {}).get(k) or v["url"] for k, v in sched.SOURCES.items()},
                 "titles": {k: v["title"] for k, v in sched.SOURCES.items()},
+                "sites": sched.source_sites(slug),
                 "pdf": bool(st.get("schedule_pdf", True)), "auto": bool(st.get("schedule_auto", True)),
                 "auto_range": st.get("schedule_auto_range") if st.get("schedule_auto_range") in sched.AUTO_RANGES else "2weeks",
                 "published_until": "", "saved": False, "count": 0, "updated": "", "first": "", "last": "", "dir": sched.SCHEDULE_DIR,
@@ -2309,7 +2308,7 @@ class App:
                     with self.lock:
                         self.settings["schedule_excel"] = job.excel_out
                         self.save_settings()
-            if res["total"] == 0 and job.errors:          # например, группы с таким кодом нет на сайте — говорим об этом, а не «0 пар сохранено»
+            if job.errors and (res["total"] == 0 or all(n is None for n in res["per_source"].values())):
                 raise mo.MoodleError("; ".join(dict.fromkeys(job.errors.values())))
             text = (f"Расписание сохранено за {mo.fmt_dur(time.monotonic() - t0)}: {res['total']} пар "
                     f"({res['range'][0]} — {res['range'][1]})")
@@ -2361,7 +2360,7 @@ class App:
                     book.write_profile(root, excel=job.excel_out)
             title = book.pick_title(job.site_info.get("group_name") or "", slug, pr.get("title") or "")
             book.write_profile(root, title=title, sources=sources, last_used=int(time.time()), refreshed=int(time.time()))
-            if res["total"] == 0:
+            if res["total"] == 0 or all(n is None for n in res["per_source"].values()):
                 why = "; ".join(dict.fromkeys(job.errors.values()))
                 text = (f"Расписание группы «{title}»: {why}" if why else
                         f"Расписание группы «{title}»: пар не нашлось. Проверьте код группы и период; сайт мог ещё не выложить расписание.")
@@ -4210,11 +4209,8 @@ class Handler(BaseHTTPRequestHandler):
             url = b.get("url", "")
             if not url.startswith(("http://", "https://")):
                 return self._send(200, {"ok": False, "error": "неверный адрес"})
-            if ANDROID:
-                android.open_url(url)
-            else:
-                webbrowser.open(url)
-            return self._send(200, {"ok": True})
+            opened = android.open_url(url) if ANDROID else webbrowser.open(url)
+            return self._send(200, {"ok": bool(opened)})
         if p == "/api/disarm":
             self.app.stop_downloads(disarm=True)
             return self._send(200, {"ok": True})
