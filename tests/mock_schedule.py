@@ -25,6 +25,7 @@ class MockSchedule:
         self.log = []
         self.srv = None
         self.week_rows = {}
+        self.week_replies = {}
         self.week_requests = []
 
     @property
@@ -66,6 +67,8 @@ class MockSchedule:
                     outer.week_requests.append((wk, self.headers.get("Cache-Control")))
                     if name not in GROUPS.values():
                         return self._send(200, {"ok": False, "error": "группа не найдена"})
+                    if outer.week_replies.get(wk):
+                        return self._send(200, outer.week_replies[wk].pop(0))
                     if wk in outer.week_rows:
                         rows = outer.week_rows[wk]
                         if rows is None:

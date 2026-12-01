@@ -210,6 +210,16 @@ def _fmt_iso_msk(s: str) -> str:
         return s or ""
 
 
+def _schedule_revision(value) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=MSK)
+
+
 # ── личное расписание timetable.sevsu.ru: «2. Предмет. Лекц., Иванов И. И. (I-В-411) (группа / Уч.гр. поток)» ──
 _DAY_HDR = re.compile(r"^(?:(понедельник|вторник|среда|четверг|пятница|суббота|воскресенье|сегодня|завтра|вчера)"
                       r"\s*[•·,\-–—|]?\s*)?(\d{1,2})\s+(январ|феврал|март|апрел|ма|июн|июл|август|сентябр|октябр|ноябр|декабр)"
@@ -876,7 +886,7 @@ class ScheduleJob:
         html_text, how = None, "http"
         try:
             c = self.client(url)
-            r = c.request("GET", url, kind="page")
+            r = c.request("GET", url, kind="page", headers=FRESH_SCHEDULE)
             if r.status_code < 400:
                 html_text = c._text(r)
             else:
@@ -914,6 +924,8 @@ class ScheduleJob:
         self.rep.log(f"Расписание группы {self.group}: {a:%d.%m.%Y} — {b:%d.%m.%Y}, источники: {', '.join(self.sources)}")
         mo.fmkdir(self.root)
         results = {}
+        self.errors.clear()
+        self.unconfirmed_weeks = set()
         for src in self.sources:
             self.control.checkpoint()
             self.checked_weeks = None
@@ -946,12 +958,36 @@ class ScheduleJob:
         merged = self.write_outputs()
         self.stats["lessons"] = len(merged)
         published = self.site_info.get("published_until", "")
-        note = ""
+        notes = []
         if published and published < b.isoformat():
-            note = f"Последняя известная неделя на сайте группы заканчивается {date.fromisoformat(published):%d.%m.%Y}."
+            notes.append(f"Последняя известная неделя на сайте группы заканчивается {date.fromisoformat(published):%d.%m.%Y}.")
+        if self.unconfirmed_weeks:
+            dates = ", ".join(f"{m:%d.%m}" for m in sorted(self.unconfirmed_weeks)[:4])
+            if len(self.unconfirmed_weeks) > 4:
+                dates += f" и ещё {len(self.unconfirmed_weeks) - 4}"
+            notes.append(f"Сайт не подтвердил недели с {dates}. Показываю ранее сохранённые данные, если они есть.")
+        note = " ".join(notes)
+        if note:
             self.rep.log("  " + note, "warn")
         return {"range": [a.isoformat(), b.isoformat()], "per_source": results, "total": len(merged),
                 "dir": SCHEDULE_DIR, "note": note}
+
+    def _confirmed_schedule(self, read, initial=None):
+        """Принимаем совпадение двух последовательных корректных ответов (максимум три чтения)."""
+        previous = None
+        for attempt in range(3):
+            self.control.checkpoint()
+            answer = initial if attempt == 0 and initial is not None else read(attempt)
+            if answer is None:
+                previous = None
+                continue
+            _, lessons = answer
+            # Порядок строк на сайте может измениться, состав и содержимое — нет.
+            signature = sorted(json.dumps(row, sort_keys=True, ensure_ascii=False) for row in lessons)
+            if signature == previous:
+                return answer
+            previous = signature
+        return None
 
     def _url(self, src, week=None, mon: date | None = None):
         u = self.urls[src]
@@ -1233,12 +1269,23 @@ class ScheduleJob:
         name = re.search(r"\bgroup\s*:\s*['\"]([^'\"]+)['\"]", t)
         if not name:
             self.rep.log("  страница группы без данных для запроса — читаю саму страницу (через браузер)", "warn")
-            lessons = self._run_single("schedule", a, b)
-            if not lessons:
+            def read(_):
+                html, _ = self.fetch(page_url)
+                ls, _ = parse_lessons(html or "", "schedule", a.year)
+                return (html, ls) if ls else None
+            answer = self._confirmed_schedule(read)
+            if answer is None:
                 raise mo.MoodleError("на странице группы не удалось подтвердить расписание за выбранный период")
+            html, lessons = answer
+            lessons = [le for le in lessons if a.isoformat() <= le["date"] <= b.isoformat()]
+            if not lessons:
+                raise mo.MoodleError("на странице группы нет подтверждённых занятий за выбранный период")
             self.checked_weeks = {monday(date.fromisoformat(le["date"])) for le in lessons}
+            self.snapshot("schedule", f"{date.today():%Y-%m-%d}", page_url, html)
             return lessons
         name = name.group(1)
+        if not same_group(name, self.group):
+            raise mo.MoodleError("сайт открыл страницу другой группы")
         ym = re.search(r"PERIOD_START_YEAR\s*=\s*(\d{4})", t)
         sm = re.search(r"SCHEDULE_SECTION\s*=\s*(\d+)", t)
         section = int(sm.group(1)) if sm else 0
@@ -1246,7 +1293,7 @@ class ScheduleJob:
         self.site_info.update(group_name=name, week1=w1.isoformat())
         published_weeks = set()
         dm = re.search(r"\bdepartment\s*:\s*['\"](\d+)['\"]", t)
-        if dm:   # какие недели уже есть на сайте — остальные не запрашиваем зря
+        if dm:   # опубликованные недели: пустой ответ за пределами списка не подтверждает отмену
             try:
                 gs = fetch_groups(c, dm.group(1), section)
                 cache = load_groups_cache()
@@ -1277,6 +1324,8 @@ class ScheduleJob:
             pass
         out, pdf_weeks = [], []
         self.checked_weeks = set()
+        stored_group = saved_group(self.root)
+        snapshot_dir = self.root / "снимки" / "schedule"
         m = monday(a)
         while m <= b:
             self.control.checkpoint()
@@ -1285,19 +1334,36 @@ class ScheduleJob:
                 m += timedelta(days=7)
                 continue
             url = f"{SEVSU_BASE}/api/schedule?" + urlencode({"v": SEVSU_API_V, "section": section, "group": name, "week": week})
-            d, ls = self._fetch_sevsu_week(c, url, page_url, m, not published_weeks or week in published_weeks)
-            if ls is None:
-                self.rep.log(f"  неделя {week} ({m:%d.%m}): сайт не подтвердил данные, сохраняю прежние", "warn")
+            snapshot = snapshot_dir / f"{m:%Y-%m-%d}_неделя_{week}.json"
+            previous_revision = None
+            try:
+                with mo.fopen(snapshot, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                old_group = old.get("_verified_group") or stored_group
+                if old_group and same_group(old_group, self.group):
+                    previous_revision = (_schedule_revision(old.get("last_update"))
+                                         or _schedule_revision(old.get("_verified_revision")))
+            except (OSError, ValueError, AttributeError):
+                pass
+            answer = self._fetch_sevsu_week(c, url, page_url, m, not published_weeks or week in published_weeks,
+                                           previous_revision)
+            if answer is None:
+                self.unconfirmed_weeks.add(m)
+                self.rep.log(f"  неделя {week} ({m:%d.%m}): ответы не подтверждены повторной проверкой", "warn")
                 m += timedelta(days=7)
                 continue
+            d, ls = answer
             self.checked_weeks.add(m)
             if ls and week > self.site_info.get("published_week", 0):
                 self.site_info.update(published_week=week, published_until=(m + timedelta(days=6)).isoformat())
             if d.get("last_update"):
                 self.site_info["changed"] = _fmt_iso_msk(d["last_update"])
-            snap = self.root / "снимки" / "schedule"
-            mo.fmkdir(snap)
-            mo.write_text_atomic(snap / f"{m:%Y-%m-%d}_неделя_{week}.json", json.dumps(d, ensure_ascii=False, indent=1))
+            d["_verified_group"] = self.group
+            d.pop("_verified_revision", None)
+            if previous_revision is not None and _schedule_revision(d.get("last_update")) is None:
+                d["_verified_revision"] = previous_revision.isoformat()
+            mo.fmkdir(snapshot_dir)
+            mo.write_text_atomic(snapshot, json.dumps(d, ensure_ascii=False, indent=1))
             wk = [le for le in ls if a.isoformat() <= le["date"] <= b.isoformat()]
             self.rep.log(f"  неделя {week} ({m:%d.%m}–{m + timedelta(days=6):%d.%m}): пар {len(wk)}")
             out += wk
@@ -1307,27 +1373,35 @@ class ScheduleJob:
         if self.pdf and self.browser and pdf_weeks:
             self._sevsu_pdfs(page_url, pdf_weeks)
         if not self.checked_weeks:
-            raise mo.MoodleError("сайт не подтвердил расписание ни за одну неделю выбранного периода")
+            raise mo.MoodleError("сайт не подтвердил ни одну неделю повторной проверкой. Сохранённое расписание оставлено на месте")
         return out
 
-    def _fetch_sevsu_week(self, client, url, referer, mon, confirmed_empty):
+    def _fetch_sevsu_week(self, client, url, referer, mon, confirmed_empty, previous_revision):
         first, last = mon.isoformat(), (mon + timedelta(days=6)).isoformat()
-        for _ in range(2):
+        def read(_):
             r = client.request("GET", url, kind="ajax", referer=referer, headers=FRESH_SCHEDULE)
             self.stats["pages"] += 1
             try:
                 data = json.loads(client._text(r))
                 rows = data.get("schedule")
                 if r.status_code >= 400 or not data.get("ok") or not isinstance(rows, list):
-                    break
+                    return None
+                group = data.get("group_name") or data.get("group")
+                if isinstance(group, str) and not group.isdecimal() and not same_group(group, self.group):
+                    return None
+                revision = _schedule_revision(data.get("last_update"))
+                if revision is not None and previous_revision is not None and revision < previous_revision:
+                    return None
                 lessons = [sevsu_lesson(row) for row in rows]
-            except (ValueError, TypeError, AttributeError):
-                break
+                dates = [date.fromisoformat(le["date"]).isoformat() for le in lessons]
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                return None
             if not lessons and not confirmed_empty:
-                break
-            if all(first <= le["date"] <= last for le in lessons):
+                return None
+            if all(first <= d <= last for d in dates) and all(le["subject"] for le in lessons):
                 return data, lessons
-        return {}, None
+            return None
+        return self._confirmed_schedule(read)
 
     def _sevsu_pdfs(self, page_url, weeks):
         """Снимки «как на сайте» (PDF) — сайт сам переключает недели в выпадающем списке."""
@@ -1379,42 +1453,48 @@ class ScheduleJob:
             m += timedelta(days=7)
         self.checked_weeks = set()
         cur = monday(date.today())
-        ls = self._personal_week(text, cur)
-        if ls is not None and any(m == cur for _, m in need):
-            self.checked_weeks.add(cur)
-            out.extend(ls)
-            self.snapshot("timetable", f"{cur:%Y-%m-%d}_текущая", final, text, pdf=False)
         links = self._week_links(BeautifulSoup(text, mo.PARSER), final)
         for week, m in need:
-            if m in self.checked_weeks or week not in links:
+            target = links.get(week) or (final if text and m == cur else "")
+            if not target:
                 continue
-            self.control.checkpoint()
-            r2 = portal.c.request("GET", links[week], kind="page", referer=final, headers=FRESH_SCHEDULE)
-            t2 = portal.c._text(r2)
-            l2 = self._personal_week(t2, m) if r2.status_code < 400 else None
-            if l2 is None:
+            def read(_):
+                r2 = portal.c.request("GET", target, kind="page", referer=final, headers=FRESH_SCHEDULE)
+                return self._personal_answer(portal.c._text(r2), m) if r2.status_code < 400 else None
+            initial = self._personal_answer(text, m) if m == cur else None
+            answer = self._confirmed_schedule(read, initial)
+            if answer is None:
                 continue
+            t2, l2 = answer
             self.checked_weeks.add(m)
             out.extend(l2)
-            self.snapshot("timetable", f"{m:%Y-%m-%d}_неделя_{week}", links[week], t2, pdf=False)
+            self.snapshot("timetable", f"{m:%Y-%m-%d}_неделя_{week}", target, t2, pdf=False)
             self.rep.log(f"  неделя {week} ({m:%d.%m}): пар {len(l2)}")
         missing = [(w, m) for w, m in need if m not in self.checked_weeks]
         if missing and self.browser:
             out.extend(self._personal_browser(url, missing, portal))
+        self.unconfirmed_weeks.update(m for _, m in missing if m not in self.checked_weeks)
         if not self.checked_weeks:
             self.snapshot("timetable", f"{date.today():%Y-%m-%d}", final, text, pdf=False)
             raise mo.MoodleError("личный сайт не подтвердил расписание за выбранные недели")
         return [le for le in out if a.isoformat() <= le["date"] <= b.isoformat()]
 
     def _personal_week(self, text, mon):
-        lessons, info = parse_pairs(text, mon, self.group)
+        try:
+            lessons, info = parse_pairs(text, mon, self.group)
+        except (ValueError, OverflowError):
+            return None
         first, last = mon.isoformat(), (mon + timedelta(days=6)).isoformat()
         days = set(info["days"])
         if len(days) < 5 or not all(first <= day <= last for day in days):
             return None
-        if not lessons and days != set(info["empty_days"]):
+        if days != {le["date"] for le in lessons} | set(info["empty_days"]):
             return None
         return lessons
+
+    def _personal_answer(self, text, mon):
+        lessons = self._personal_week(text, mon)
+        return (text, lessons) if lessons is not None else None
 
     def _week_links(self, soup, page_url) -> dict:
         """Кнопки недель обычными ссылками: «7 8 9 … 21» с адресом вида ?week=N."""
@@ -1436,23 +1516,26 @@ class ScheduleJob:
                 self.cookies_out = br.cookies()
                 br.call("Network.setCacheDisabled", {"cacheDisabled": True}, session=True)
                 html0 = br.html()
-                initial = monday(date.today())
                 for week, m in weeks:
-                    self.control.checkpoint()
-                    ls = self._personal_week(html0, m) if m == initial else None
-                    if ls is not None:
-                        h = html0
-                    elif br.try_eval(f"({cdp.JS_PICK})({int(week)})", ""):
-                        br.wait_loaded(15)
-                        br.settle(8)
-                        h = br.html()
-                        ls = self._personal_week(h, m)
-                    else:
-                        self.rep.log(f"  неделя {week}: на странице нет такой кнопки — пропускаю", "debug")
+                    def read(attempt):
+                        if attempt:
+                            self.control.sleep(random.uniform(*self.page_delay))
+                            br.call("Page.reload", {"ignoreCache": True}, session=True)
+                            if not br.wait_loaded(15):
+                                return None
+                            br.settle(8)
+                        answer = self._personal_answer(br.html(), m)
+                        if answer is not None:
+                            return answer
+                        if br.try_eval(f"({cdp.JS_PICK})({int(week)})", "") and br.wait_loaded(15):
+                            br.settle(8)
+                            return self._personal_answer(br.html(), m)
+                        return None
+                    answer = self._confirmed_schedule(read)
+                    if answer is None:
+                        self.rep.log(f"  неделя {week}: после перезагрузки сайт не подтвердил расписание", "warn")
                         continue
-                    if ls is None:
-                        self.rep.log(f"  неделя {week}: сайт показал другие даты или неполную страницу", "warn")
-                        continue
+                    h, ls = answer
                     self.checked_weeks.add(m)
                     label = f"{m:%Y-%m-%d}_неделя_{week}"
                     self.snapshot("timetable", label, br.url(), h, pdf=False)

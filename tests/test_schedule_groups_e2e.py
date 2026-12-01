@@ -4,8 +4,10 @@
 - после смены своей группы пары прежней группы оставались в расписании (и её название — в заголовке);
 - группа, которой нет на сайте, оставляла пустую запись в списке «Другие группы»."""
 import os, sys, json, shutil, tempfile, threading, time, urllib.request, urllib.error
+from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
+from unittest.mock import Mock, patch as stub
 import _root
 from mock_schedule import MockSchedule, patch, GROUPS
 
@@ -142,21 +144,68 @@ try:
               ("Консультация перед экзаменом", "exam", 6, "")], str(parsed))
     check("личное расписание: смешанные даты не принимаются",
           j._personal_week(personal.replace("16 января", "23 января"), date(2027, 1, 11)) is None)
+    check("личное расписание: день с недогруженными парами не считается пустым",
+          j._personal_week(personal.replace("<p>В этот день нет занятий</p>", "", 1), date(2027, 1, 11)) is None)
+    refreshed = personal.replace("VII-A-36", "VII-A-37")
+    readings = iter([personal, refreshed, refreshed])
+    answer = j._confirmed_schedule(lambda _: j._personal_answer(next(readings), date(2027, 1, 11)))
+    check("личное расписание: новое место пары принято только после совпадения двух чтений",
+          answer is not None and answer[1][0]["room"] == "VII-A-37")
+    browser = Mock()
+    browser.html.side_effect = [personal, personal, refreshed, refreshed]
+    browser.url.return_value = "https://timetable.sevsu.ru/timetablestudent"
+    portal = Mock(diag=[])
+    portal.cookies.return_value = []
+    j.checked_weeks = set()
+    with stub("cdp.open_authed", return_value=nullcontext(browser)):
+        from_browser = j._personal_browser(browser.url.return_value, [(20, date(2027, 1, 11))], portal)
+    check("личное расписание: браузер дважды перезагрузил страницу, сохранилась подтверждённая аудитория",
+          sum(args == ("Page.reload", {"ignoreCache": True}) for args, _ in browser.call.call_args_list) == 2
+          and from_browser and from_browser[0]["room"] == "VII-A-37")
 
     exam = {"date": "2027-01-18", "n": 5, "lesson": "Защита программ и данных", "type": "6", "subgroup": 1}
     old_exam = dict(exam, date="2027-01-25", lesson="Физические основы защиты информации")
     M.week_rows.update({21: [exam], 22: [old_exam]})
-    j.run("custom", "2027-01-18", "2027-01-31")
+    initial = j.run("custom", "2027-01-18", "2027-01-31")
     downloaded = sched.load_merged(j.root, j.group)
     check("зачёты и экзамены за пределами списка опубликованных недель запрашиваются напрямую",
-          all((w, "no-cache") in M.week_requests for w in (21, 22)) and
+          M.week_requests[-4:] == [(21, "no-cache")] * 2 + [(22, "no-cache")] * 2 and
           {p["date"] for p in downloaded if p["kind"] == "exam"} == {"2027-01-18", "2027-01-25"})
     # Неделя 21 в ответе за неделю 22, даже если одна из записей датирована правильно.
     M.week_rows.update({21: None, 22: [exam, dict(old_exam, lesson="Подмешанная запись")]})
-    j.run("custom", "2027-01-18", "2027-01-31")
+    result = j.run("custom", "2027-01-18", "2027-01-31")
     check("сбой и смешанный ответ не перезаписывают сохранённые недели",
-          sched.load_merged(j.root, j.group) == downloaded and M.week_requests[-3:] ==
-          [(21, "no-cache"), (22, "no-cache"), (22, "no-cache")])
+          sched.load_merged(j.root, j.group) == downloaded and M.week_requests[-6:] ==
+          [(21, "no-cache")] * 3 + [(22, "no-cache")] * 3 and
+          "18.01" in result["note"] and "25.01" in result["note"] and not initial["note"])
+
+    def reply(*rows, **meta):
+        return {"ok": True, "schedule": rows, **meta}
+
+    replacement = dict(exam, location="I-A-200")
+    additional = dict(exam, n=6, lesson="Консультация")
+    M.week_replies[21] = [reply(exam), reply(replacement, additional, last_update="2027-01-17T17:00:00Z"),
+                          reply(additional, replacement, last_update="2027-01-17T17:00:00Z")]
+    j.run("custom", "2027-01-18", "2027-01-24")
+    confirmed = sched.load_merged(j.root, j.group)
+    check("переставленные строки совпадают, исправленные данные сохраняются",
+          any(p.get("room") == "I-A-200" for p in confirmed) and any(p["subject"] == "Консультация" for p in confirmed))
+    M.week_replies[21] = [reply(replacement), reply(exam), reply(additional)]
+    M.week_replies[22] = [reply(old_exam, group_name="ПИ/б-24-1-о")] * 3
+    j.run("custom", "2027-01-18", "2027-01-31")
+    check("три расходящихся ответа и другая группа не меняют копию",
+          sched.load_merged(j.root, j.group) == confirmed)
+    M.week_replies[21] = [reply(exam, last_update="2027-01-16T17:00:00Z")] * 3
+    j.run("custom", "2027-01-18", "2027-01-24")
+    check("даже одинаковые ответы с более старой отметкой СевГУ не откатывают расписание",
+          sched.load_merged(j.root, j.group) == confirmed)
+    M.week_replies[21] = [reply(), reply(), reply()]
+    # Неделя 20 опубликована, поэтому два одинаковых пустых ответа означают отмену.
+    M.week_replies[20] = [reply(exam), reply(), reply()]
+    j.run("custom", "2027-01-11", "2027-01-24")
+    check("подтверждённая пустая опубликованная неделя сохраняется, неподтверждённая сохраняет старые пары",
+          (date(2027, 1, 11) in j.checked_weeks and date(2027, 1, 18) not in j.checked_weeks)
+          and sched.load_merged(j.root, j.group) == confirmed)
 finally:
     M.stop()
 print("FAILS:", FAILS); sys.exit(1 if FAILS else 0)
