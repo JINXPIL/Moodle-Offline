@@ -36,6 +36,7 @@ import xlsx_schedule as xs
 SCHEDULE_DIR = "Расписание"
 OTHER_DIR = "Другие группы"           # Расписание/Другие группы/<код группы>/ — чужие расписания (см. sch_book.py)
 IMPORT_SRC = "imported"               # «источник» для пар, пришедших из файла другого человека (data/imported.json)
+SESSION_EXCEL_SRC = "excel_session"
 DEFAULT_GROUP = "ib-b-25-2-o"          # ТОЛЬКО пример страницы группы, откуда сайт отдаёт список отделов. Своей группой пользователя
                                        # не подставлять: раньше у каждого нового пользователя «своей» оказывалась группа автора (1.27.0)
 MSK = timezone(timedelta(hours=3))   # Севастополь/Москва: UTC+3 без перехода на летнее время
@@ -1012,6 +1013,9 @@ class ScheduleJob:
         self.rep.log(f"Расписание группы {self.group}: {a:%d.%m.%Y} — {b:%d.%m.%Y}, источники: {', '.join(self.sources)}")
         mo.fmkdir(self.root)
         results = {}
+        self.excel_links_seen = []
+        self.excel_selected_url = ""
+        self.public_unconfirmed_weeks = set()
         self.errors.clear()
         self.unconfirmed_weeks = set()
         for src in self.sources:
@@ -1045,6 +1049,10 @@ class ScheduleJob:
                 results[src] = None
                 self.errors[src] = mo.describe_error(e) if not isinstance(e, GroupNotFound) else str(e)
                 self.rep.log(f"  ✗ {title}: {self.errors[src]}", "error")
+        if kind in ("session", "semester", "custom") and self.public_unconfirmed_weeks:
+            added = self._supplement_excel_session(a, b)
+            if added:
+                results[SESSION_EXCEL_SRC] = added
         merged = self.write_outputs()
         self.stats["lessons"] = len(merged)
         published = self.site_info.get("published_until", "")
@@ -1254,6 +1262,7 @@ class ScheduleJob:
         if r.status_code >= 400:
             raise mo.MoodleError(f"{urlparse(page).netloc} ответил {r.status_code}")
         links = find_excel_links(c._text(r), r.url or page)
+        self.excel_links_seen = links
         if not links:
             raise mo.MoodleError("на странице расписания не нашёл ссылок на Excel. Откройте её в браузере, скопируйте адрес "
                                  "нужного файла и вставьте в «Адреса источников» (или выберите файл на устройстве)")
@@ -1276,6 +1285,7 @@ class ScheduleJob:
                 self.rep.log(f"  в «{cand['text']}» моей группы нет — пробую следующий", "debug")
                 continue
             sig = link_sig(cand)
+            self.excel_selected_url = cand["url"]
             fs = self._excel_commit(root, data, name, cand["url"], sig)
             if not picked:
                 self.excel_out = {"mode": "site", "sig": sig, "name": name}
@@ -1284,6 +1294,50 @@ class ScheduleJob:
                 self.excel_out = {"mode": "site", "sig": sig, "name": name}
             return lessons, info, name, fs
         raise last_err or xs.XlsxError("подходящий файл не нашёлся — выберите его вручную в окне «Расписание»")
+
+    def _supplement_excel_session(self, a, b):
+        if not self.excel_links_seen:
+            return 0
+        weeks = set(self.public_unconfirmed_weeks)
+        form = group_slug(self.group).split("-")[-1]
+        candidates = []
+        for link in rank_excel(self.excel_links_seen, self.group, b):
+            context = " ".join([link.get("col", ""), *link.get("ctx", []), link.get("text", "")])
+            if not re.search(r"сесси|аттестац|экзамен|зач[её]т", context, re.I) or link["url"] == self.excel_selected_url:
+                continue
+            if form in ("o", "oz") and re.search(r"\bЗФО\b", context, re.I) and not re.search(r"\bО(?:З)?ФО\b", context, re.I):
+                continue
+            candidates.append(link)
+        root = self.root / "excel"
+        found, names, confirmed = [], [], set()
+        for link in candidates[:EXCEL_TRY]:
+            self.control.checkpoint()
+            try:
+                data, name = self._excel_fetch(link["url"], root, referer=self.urls["excel"], link=link)
+                lessons, _ = xs.parse_workbook(data, self.group)
+            except (mo.Stopped, KeyboardInterrupt):
+                raise
+            except mo.NetworkDown:
+                break
+            except Exception:
+                continue
+            exams = [le for le in lessons if a.isoformat() <= le["date"] <= b.isoformat()
+                     and kind_of(le["type"]) == "exam" and monday(date.fromisoformat(le["date"])) in weeks]
+            if not exams:
+                continue
+            available = {monday(date.fromisoformat(le["date"])) for le in exams}
+            found.extend(exams)
+            names.append(name)
+            confirmed.update(available)
+            weeks.difference_update(available)
+            if not weeks:
+                break
+        if found:
+            self._store(SESSION_EXCEL_SRC, a, b, found, extra={"file": ", ".join(dict.fromkeys(names))}, weeks=confirmed)
+            self.rep.log(f"  Дополнительно из таблиц сессии СевГУ: {len(found)} зачётов, экзаменов и консультаций")
+        else:
+            self.rep.log("  В отдельных таблицах сессии не удалось найти записи этой группы за пропущенные недели", "warn")
+        return len(found)
 
     def _run_single(self, src, a, b):
         url = self._url(src)
@@ -1450,7 +1504,8 @@ class ScheduleJob:
                                            previous_revision)
             if answer is None:
                 self.unconfirmed_weeks.add(m)
-                self.rep.log(f"  неделя {week} ({m:%d.%m}): ответы не подтверждены повторной проверкой", "warn")
+                self.public_unconfirmed_weeks.add(m)
+                self.rep.log(f"  неделя {week} ({m:%d.%m}): {self.week_check_reason}", "warn")
                 m += timedelta(days=7)
                 continue
             d, ls = answer
@@ -1479,6 +1534,7 @@ class ScheduleJob:
 
     def _fetch_sevsu_week(self, client, url, referer, mon, confirmed_empty, previous_revision):
         first, last = mon.isoformat(), (mon + timedelta(days=6)).isoformat()
+        reasons = []
         def read(_):
             r = client.request("GET", url, kind="ajax", referer=referer, headers=FRESH_SCHEDULE)
             self.stats["pages"] += 1
@@ -1486,23 +1542,31 @@ class ScheduleJob:
                 data = json.loads(client._text(r))
                 rows = data.get("schedule")
                 if r.status_code >= 400 or not data.get("ok") or not isinstance(rows, list):
+                    reasons.append(f"HTTP {r.status_code}" if r.status_code >= 400 else "API не вернуло список занятий")
                     return None
                 group = data.get("group_name") or data.get("group")
                 if isinstance(group, str) and not group.isdecimal() and not same_group(group, self.group):
+                    reasons.append("ответ за другую группу")
                     return None
                 revision = _schedule_revision(data.get("last_update"))
                 if revision is not None and previous_revision is not None and revision < previous_revision:
+                    reasons.append("ответ старее сохранённого")
                     return None
                 lessons = [sevsu_lesson(row) for row in rows]
                 dates = [date.fromisoformat(le["date"]).isoformat() for le in lessons]
             except (ValueError, TypeError, AttributeError, OverflowError):
+                reasons.append(f"не удалось разобрать ответ (HTTP {r.status_code})")
                 return None
             if not lessons and not confirmed_empty:
+                reasons.append("пустой ответ, недели нет в списке опубликованных")
                 return None
             if all(first <= d <= last for d in dates) and all(le["subject"] for le in lessons):
                 return data, lessons
+            reasons.append("даты вне запрошенной недели или неполные записи")
             return None
-        return self._confirmed_schedule(read)
+        answer = self._confirmed_schedule(read)
+        self.week_check_reason = ", ".join(dict.fromkeys(reasons)) or "ответы сайта расходятся"
+        return answer
 
     def _sevsu_pdfs(self, page_url, weeks):
         """Снимки «как на сайте» (PDF) — сайт сам переключает недели в выпадающем списке."""
@@ -1668,7 +1732,7 @@ class ScheduleJob:
         except (OSError, ValueError):
             pass
         if (not isinstance(old, dict) or not same_group(str(old.get("group") or ""), self.group)
-                or (src not in SOURCES and old.get("url") != self.urls[src])):
+                or (src.startswith("custom_") and old.get("url") != self.urls[src])):
             old = {}
         spans = [(a, b)] if weeks is None else [(max(a, m), min(b, m + timedelta(days=6))) for m in weeks]
         updated = [(start.isoformat(), end.isoformat()) for start, end in spans if start <= end]
@@ -1727,8 +1791,9 @@ def build_outputs(root: Path, group: str, site_info: dict | None = None, own: bo
             "changed": site.get("changed", "") if "schedule" in catalog else "",
             "streams": streams if "schedule" in catalog else [],
             "published_until": site.get("published_until", "") if "schedule" in catalog else "", "own": bool(own),
-            "sources": {**{k: v["title"] for k, v in catalog.items()}, IMPORT_SRC: "файл расписания от другого человека"},
-            "short": {**{k: v["short"] for k, v in catalog.items()}, IMPORT_SRC: "Из файла"},
+            "sources": {**{k: v["title"] for k, v in catalog.items()}, IMPORT_SRC: "файл расписания от другого человека",
+                        SESSION_EXCEL_SRC: "Таблица сессии СевГУ"},
+            "short": {**{k: v["short"] for k, v in catalog.items()}, IMPORT_SRC: "Из файла", SESSION_EXCEL_SRC: "Excel (сессия)"},
             "sites": source_sites(group, catalog)}
     mo.write_text_atomic(root / "index.html", render_viewer(merged, meta))
     mo.write_text_atomic(root / "raspisanie.ics", render_ics(merged, group))
@@ -1761,7 +1826,7 @@ def load_merged(root: Path, group: str = "", catalog=None) -> list:
     by_key = {}
     loaded = {}
     catalog = SOURCES if catalog is None else catalog
-    order = [k for k in catalog if k != "excel"] + (["excel"] if "excel" in catalog else []) + [IMPORT_SRC]
+    order = [k for k in catalog if k != "excel"] + (["excel", SESSION_EXCEL_SRC] if "excel" in catalog else []) + [IMPORT_SRC]
     for src in order:
         try:
             with mo.fopen(root / "data" / f"{src}.json", "r", encoding="utf-8") as f:
@@ -1770,7 +1835,7 @@ def load_merged(root: Path, group: str = "", catalog=None) -> list:
             continue
         if not isinstance(d, dict) or (group and not same_group(str(d.get("group") or ""), group)):
             continue
-        if src not in SOURCES and src != IMPORT_SRC and d.get("url") != catalog[src]["url"]:
+        if src.startswith("custom_") and d.get("url") != catalog[src]["url"]:
             continue
         loaded[src] = d
     # Excel — «план на семестр»: там, где другие источники уже отвечали (даже «пар нет»), главнее они
@@ -1789,7 +1854,7 @@ def load_merged(root: Path, group: str = "", catalog=None) -> list:
                     if not ex.get(fld) and le.get(fld):
                         ex[fld] = le[fld]
                 ex["src"] = sorted(set(ex.get("src", [])) | set(le.get("src", [src])))
-            elif src in ("excel", IMPORT_SRC) and in_covered(le["date"]):
+            elif src in ("excel", SESSION_EXCEL_SRC, IMPORT_SRC) and in_covered(le["date"]):
                 continue
             else:
                 by_key[k] = dict(le, src=le.get("src", [src]))

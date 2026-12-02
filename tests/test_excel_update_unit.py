@@ -172,5 +172,26 @@ site.mode = "http500"
 jf = job(tmp2, site); rf = jf.run("2weeks")
 check("первый запуск при ошибке сайта и без сохранённого файла → ошибка источника", rf["per_source"]["excel"] is None and "excel" in jf.errors, jf.errors)
 
+session_url = "https://www.sevsu.ru/univers/shedule/download.php?file=P1"
+site.mode = "ok"
+site.files[session_url] = mkxlsx.build([ME, OTHER], [("уч.н. 20", [
+    ("11.01.2027", {1: {ME: ("whole", "Электротехника", "Зачёт", "VII-A-36")},
+                    2: {OTHER: ("whole", "Чужой экзамен", "Экзамен", "VII-A-36")},
+                    3: {ME: ("whole", "Обычная лекция", "Л", "VII-A-36")}}),
+])])
+js = sch.ScheduleJob(tmp2, ME, ["schedule", "excel"], mo.Reporter(), mo.Control(), pdf=False, excel=j1.excel_out)
+js.client, js.browser = site.client, None
+def public(a, b, kind):
+    js.public_unconfirmed_weeks.add(sch.date(2027, 1, 11))
+    js.checked_weeks = set()
+    return []
+js._run_sevsu = public
+rs = js.run("custom", "2027-01-11", "2027-01-17")
+merged = sch.load_merged(js.root, ME)
+check("отдельная таблица аттестации дополняет семестровую без входа",
+      rs["per_source"].get(sch.SESSION_EXCEL_SRC) == 1
+      and any(le["subject"] == "Электротехника" and le["src"] == [sch.SESSION_EXCEL_SRC] for le in merged)
+      and not any(le["subject"] in ("Обычная лекция", "Чужой экзамен") for le in merged), rs)
+
 print("\n" + ("ALL PASS" if not FAIL else f"FAILED: {len(FAIL)}\n  " + "\n  ".join(FAIL)))
 sys.exit(1 if FAIL else 0)
