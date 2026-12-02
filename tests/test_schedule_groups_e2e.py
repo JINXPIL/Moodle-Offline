@@ -162,6 +162,17 @@ try:
     check("личное расписание: браузер дважды перезагрузил страницу, сохранилась подтверждённая аудитория",
           sum(args == ("Page.reload", {"ignoreCache": True}) for args, _ in browser.call.call_args_list) == 2
           and from_browser and from_browser[0]["room"] == "VII-A-37")
+    browser.reset_mock()
+    browser.html.side_effect = [personal, personal, personal, personal]
+    browser.try_eval.return_value = ""
+    j.checked_weeks = set()
+    with stub("cdp.open_authed", return_value=nullcontext(browser)):
+        from_browser = j._personal_browser(browser.url.return_value,
+                                           [(19, date(2027, 1, 4)), (20, date(2027, 1, 11))], portal)
+    check("личное расписание: неделя без кнопки пропускается сразу, следующая проверяется",
+          browser.try_eval.call_count == 1
+          and sum(args == ("Page.reload", {"ignoreCache": True}) for args, _ in browser.call.call_args_list) == 1
+          and j.checked_weeks == {date(2027, 1, 11)} and bool(from_browser))
 
     exam = {"date": "2027-01-18", "n": 5, "lesson": "Защита программ и данных", "type": "6", "subgroup": 1}
     old_exam = dict(exam, date="2027-01-25", lesson="Физические основы защиты информации")
@@ -171,6 +182,18 @@ try:
     check("зачёты и экзамены за пределами списка опубликованных недель запрашиваются напрямую",
           M.week_requests[-4:] == [(21, "no-cache")] * 2 + [(22, "no-cache")] * 2 and
           {p["date"] for p in downloaded if p["kind"] == "exam"} == {"2027-01-18", "2027-01-25"})
+    j.pdf, j.browser = True, "browser"
+    j.progress = APP.rep.schedule_progress
+    with stub.object(j, "_sevsu_pdfs", side_effect=lambda *args: check(
+            "пары новой недели уже доступны в офлайне к началу снимков PDF",
+            any(p["date"] == "2027-01-18" and p["room"] == "I-A-500" for p in
+                json.loads((j.root / "schedule.json").read_text(encoding="utf-8"))["lessons"]))):
+        M.week_rows[21] = [dict(exam, location="I-A-500")]
+        j.run("custom", "2027-01-18", "2027-01-24")
+    check("текущий шаг расписания доступен опросу интерфейса",
+          call("/api/state")["job"]["schedule_step"]["step"] == "Сохраняю расписание")
+    j.pdf, j.browser = False, None
+    downloaded = sched.load_merged(j.root, j.group)
     # Неделя 21 в ответе за неделю 22, даже если одна из записей датирована правильно.
     M.week_rows.update({21: None, 22: [exam, dict(old_exam, lesson="Подмешанная запись")]})
     result = j.run("custom", "2027-01-18", "2027-01-31")

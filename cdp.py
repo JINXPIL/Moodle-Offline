@@ -372,6 +372,8 @@ JS_WEEKS = r"""(() => {
 })()"""
 
 JS_PICK = r"""((n) => {
+  const personal = document.querySelector('#weekSelectBottom button[week="' + n + '"]:not([disabled])');
+  if (personal) { personal.click(); return 'click'; }
   for (const s of document.querySelectorAll('select')) {
     for (const o of s.options) { const m = o.textContent.match(/недел[яи]\s*(\d{1,2})\s*\(/i);
       if (m && +m[1] === n) { s.value = o.value; s.dispatchEvent(new Event('input', {bubbles: true}));

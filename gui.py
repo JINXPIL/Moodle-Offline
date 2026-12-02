@@ -159,6 +159,7 @@ class GuiReporter(mo.Reporter):
 
     def reset(self):
         self.file = None
+        self.schedule_step = None
         self.course_info = None
         self.item_info = None
         self.counts = {"new": 0, "skipped": 0, "failed": 0, "bytes": 0}
@@ -167,6 +168,10 @@ class GuiReporter(mo.Reporter):
         self._smp_t = 0.0
         self.plan_courses = []                   # очередь курсов запуска: [{"id", "name", "state"}]
         self._plan_ix = {}
+
+    def schedule_progress(self, step, detail, saved=False):
+        revision = (self.schedule_step or {}).get("revision", 0)
+        self.schedule_step = {"step": step, "detail": detail, "revision": revision + int(saved)}
 
     def emit(self, msg, level):
         with self.glock:
@@ -293,7 +298,8 @@ class GuiReporter(mo.Reporter):
             eta = (f["total"] - f["done"]) / f["speed"] if f["total"] and f["speed"] > 1 else None
             fs = {"title": f["title"], "total": f["total"], "done": f["done"], "speed": f["speed"], "eta": eta}
         return {"lines": lines, "seq": self.seq, "downloads": downloads, "file": fs,
-                "course": self.course_info, "item": self.item_info, "counts": dict(self.counts),
+                "course": self.course_info, "item": self.item_info, "schedule_step": self.schedule_step,
+                "counts": dict(self.counts),
                 "overall": self.overall(), "dseq": self.dseq,
                 "plan": [dict(p, state="done" if p["state"] == "now" and self.app.job_state == "idle" else p["state"])
                          for p in self.plan_courses]}
@@ -2315,6 +2321,7 @@ class App:
 
     def _schedule_job(self, params):
         t0 = time.monotonic()
+        self.rep.schedule_progress("Подготовка расписания", "Подключаю источники")
         st = self.settings
         if params.get("profile"):
             return self._schedule_job_other(params, t0)
@@ -2324,7 +2331,8 @@ class App:
                                     source_settings=st, pdf=bool(st.get("schedule_pdf", True)),
                                     use_system_proxy=bool(st.get("use_system_proxy")),
                                     page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY),
-                                    creds=self._el_creds(), cookies=self._sso_cookies(), excel=st.get("schedule_excel"))
+                                    creds=self._el_creds(), cookies=self._sso_cookies(), excel=st.get("schedule_excel"),
+                                    progress=self.rep.schedule_progress)
             try:
                 res = job.run(params.get("range", "2weeks"), params.get("from"), params.get("to"))
             finally:
@@ -2355,11 +2363,16 @@ class App:
             if not params.get("managed"):
                 mo.notify(mo.APP_NAME, text)
         except (mo.Stopped, KeyboardInterrupt):
-            self.last_result = {"ok": False, "text": "Сохранение расписания остановлено", "aborted": "stopped", "kind": "schedule"}
+            saved = (self.rep.schedule_step or {}).get("revision", 0)
+            text = ("Обновление расписания остановлено. Уже загруженные данные сохранены" if saved
+                    else "Сохранение расписания остановлено")
+            self.last_result = {"ok": bool(saved), "text": text, "aborted": "stopped", "kind": "schedule"}
         except Exception as e:
             self.last_result = {"ok": False, "text": f"Расписание: {mo.describe_error(e)}", "aborted": "error", "kind": "schedule"}
             self.rep.log(self.last_result["text"], "error")
         finally:
+            if params.get("managed"):
+                self.rep.schedule_step = None
             if not params.get("managed"):
                 with self.lock:
                     self.job_state = "idle"
@@ -2377,7 +2390,8 @@ class App:
             sources = [x for x in (params.get("sources") or pr.get("sources") or ["schedule"]) if x in ("schedule", "excel")] or ["schedule"]
             job = sched.ScheduleJob(out, slug, sources, self.rep, self.control, urls=st.get("schedule_urls"), pdf=False,
                                     use_system_proxy=bool(st.get("use_system_proxy")),
-                                    page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY), excel=pr.get("excel"), profile=slug)
+                                    page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY), excel=pr.get("excel"), profile=slug,
+                                    progress=self.rep.schedule_progress)
             try:
                 res = job.run(params.get("range", "semester"), params.get("from"), params.get("to"))
             finally:
