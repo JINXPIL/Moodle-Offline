@@ -1019,7 +1019,7 @@ class ScheduleJob:
         self.public_unconfirmed_weeks = set()
         self.public_pdfs = None
         self.errors.clear()
-        self.unconfirmed_weeks = set()
+        self.personal_unconfirmed_weeks = set()
         for i, src in enumerate(self.sources, 1):
             self.control.checkpoint()
             self.checked_weeks = None
@@ -1068,24 +1068,28 @@ class ScheduleJob:
         notes = []
         if published and published < b.isoformat():
             notes.append(f"Последняя известная неделя на сайте группы заканчивается {date.fromisoformat(published):%d.%m.%Y}.")
-        if self.unconfirmed_weeks:
-            dates = ", ".join(f"{m:%d.%m}" for m in sorted(self.unconfirmed_weeks)[:4])
-            if len(self.unconfirmed_weeks) > 4:
-                dates += f" и ещё {len(self.unconfirmed_weeks) - 4}"
-            notes.append(f"Сайт не подтвердил недели с {dates}. Показываю ранее сохранённые данные, если они есть.")
+        for label, weeks in (("Публичное расписание", self.public_unconfirmed_weeks),
+                             ("Личное расписание", self.personal_unconfirmed_weeks)):
+            if weeks:
+                dates = ", ".join(f"{m:%d.%m}" for m in sorted(weeks)[:4])
+                if len(weeks) > 4:
+                    dates += f" и ещё {len(weeks) - 4}"
+                notes.append(f"{label}: источник не подтвердил недели с {dates}. Сохранённые данные за эти недели оставлены.")
         note = " ".join(notes)
         if note:
             self.rep.log("  " + note, "warn")
         return {"range": [a.isoformat(), b.isoformat()], "per_source": results, "total": len(merged),
                 "dir": SCHEDULE_DIR, "note": note}
 
-    def _confirmed_schedule(self, read, initial=None):
+    def _confirmed_schedule(self, read, initial=None, stop_if_unavailable=False):
         """Принимаем совпадение двух последовательных корректных ответов (максимум три чтения)."""
         previous = None
         for attempt in range(3):
             self.control.checkpoint()
             answer = initial if attempt == 0 and initial is not None else read(attempt)
             if answer is None:
+                if stop_if_unavailable and attempt == 0:
+                    break
                 previous = None
                 continue
             _, lessons = answer
@@ -1516,7 +1520,6 @@ class ScheduleJob:
             answer = self._fetch_sevsu_week(c, url, page_url, m, not published_weeks or week in published_weeks,
                                            previous_revision)
             if answer is None:
-                self.unconfirmed_weeks.add(m)
                 self.public_unconfirmed_weeks.add(m)
                 self.rep.log(f"  неделя {week} ({m:%d.%m}): {self.week_check_reason}", "warn")
                 m += timedelta(days=7)
@@ -1659,7 +1662,7 @@ class ScheduleJob:
         if missing and self.browser:
             self.progress("Личное расписание", "Открываю фоновый браузер для проверки недель")
             out.extend(self._personal_browser(url, missing, portal))
-        self.unconfirmed_weeks.update(m for _, m in missing if m not in self.checked_weeks)
+        self.personal_unconfirmed_weeks.update(m for _, m in missing if m not in self.checked_weeks)
         if not self.checked_weeks:
             self.snapshot("timetable", f"{date.today():%Y-%m-%d}", final, text, pdf=False)
             raise mo.MoodleError("личный сайт не подтвердил расписание за выбранные недели")
@@ -1708,19 +1711,24 @@ class ScheduleJob:
                         if attempt:
                             self.control.sleep(random.uniform(*self.page_delay))
                             br.call("Page.reload", {"ignoreCache": True}, session=True)
-                            if not br.wait_loaded(15):
+                            if not br.wait_loaded(8):
                                 return None
-                            br.settle(8)
+                            br.settle(4)
                         answer = self._personal_answer(br.html(), m)
                         if answer is not None:
                             return answer
-                        if br.try_eval(f"({cdp.JS_PICK})({int(week)})", "") and br.wait_loaded(15):
-                            br.settle(8)
-                            return self._personal_answer(br.html(), m)
+                        if br.try_eval(f"({cdp.JS_PICK})({int(week)})", ""):
+                            deadline = time.monotonic() + 6
+                            while time.monotonic() < deadline:
+                                self.control.checkpoint()
+                                answer = self._personal_answer(br.html(), m)
+                                if answer is not None:
+                                    return answer
+                                self.control.sleep(0.35)
                         return None
-                    answer = self._confirmed_schedule(read)
+                    answer = self._confirmed_schedule(read, stop_if_unavailable=True)
                     if answer is None:
-                        self.rep.log(f"  неделя {week}: после перезагрузки сайт не подтвердил расписание", "warn")
+                        self.rep.log(f"  неделя {week}: сайт не показал полную неделю или повторные данные разошлись", "warn")
                         continue
                     h, ls = answer
                     self.checked_weeks.add(m)
