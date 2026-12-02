@@ -3225,7 +3225,7 @@ function renderOverall(j){
   $("#ovBar i").style.width = pct.toFixed(1) + "%"; $("#ovPct").textContent = (pct >= 99.95 ? 100 : pct.toFixed(pct < 10 ? 1 : 0)) + "%";
   const el = j.started ? Math.max(0, Date.now() / 1000 - j.started) : 0, bits = [`курс ${o.ci} из ${o.cn}`];
   if (o.bytes) bits.push(hsize(o.bytes));
-  if (busy && o.speed > 1) bits.push(`${hsize(o.speed)}/с`);
+  if (j.state === "running" && j.file?.speed > 1) bits.push(`${hsize(j.file.speed)}/с`);
   if (busy && j.state === "running" && el >= 30 && o.pct >= 3) bits.push(`осталось ≈ ${dur(el * (100 - o.pct) / o.pct)}`);
   if (el) bits.push(fin ? `за ${dur(el)}` : `прошло ${dur(el)}`);
   $("#ovInf").textContent = bits.join(" · ");
@@ -3692,7 +3692,7 @@ function renderJob(j){
     $("#nowSpeed").textContent = f.speed > 1 ? `${hsize(f.speed)}/с` + (f.eta != null ? ` · осталось ${dur(f.eta)}` : "") : "";
   } else {
     $("#nowFile").textContent = sch ? (j.state === "waiting_network" ? "Жду ответа источника" : sch.detail || "Подключаю источники")
-      : busy ? (j.state === "waiting_network" ? "сервер недоступен, проверяю каждые 30–60 с" : "открываю страницы курса…") : "—";
+      : busy ? (j.state === "waiting_network" ? "сервер недоступен, проверяю каждые 30–60 с" : j.item ? "Проверяю материал и его вложения…" : "открываю страницы курса…") : "—";
     bar.classList.toggle("indet", busy && j.state === "running"); $("#nowBar i").style.width = busy ? "" : "0"; $("#nowBytes").textContent = ""; $("#nowSpeed").textContent = "";
   }
   if (elapsed) $("#nowSpeed").textContent += ($("#nowSpeed").textContent ? " · " : "") + elapsed;
