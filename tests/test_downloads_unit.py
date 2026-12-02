@@ -1,7 +1,12 @@
 import sys, time
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 import _root
 import gui
+import moodle_offline as mo
 
 ok = bad = 0
 def check(name, cond, extra=""):
@@ -64,4 +69,17 @@ st = [p["state"] for p in rep.snapshot(0)["plan"]]
 check("после окончания «сейчас» превращается в «готово»", st[1] == "done" and st[2] == "wait", st)
 rep.reset()
 check("reset очищает очередь, байты и процент", rep.snapshot(0)["plan"] == [] and rep.snapshot(0)["overall"] is None and rep.tot_bytes == 0)
+with TemporaryDirectory() as tmp, patch.object(mo, "datetime") as clock:
+    page = Path(tmp) / "page.html"
+    fields = dict(title="Материал", css="", course="Курс", section="Тема", src="https://example.test/lesson")
+    clock.now.return_value = datetime(2026, 12, 1, 10)
+    first = mo.write_course_page(page, **fields, body="<p>Исходный текст</p>")
+    before = page.stat().st_mtime_ns
+    clock.now.return_value = datetime(2026, 12, 2, 10)
+    repeated = mo.write_course_page(page, **fields, body="<p>Исходный текст</p>")
+    check("повторная синхронизация не переписывает неизменившийся HTML", first and not repeated
+          and page.stat().st_mtime_ns == before and "01.12.2026 10:00" in page.read_text(encoding="utf-8"))
+    changed = mo.write_course_page(page, **fields, body="<p>Обновлённый текст</p>")
+    check("изменённый материал сохраняется с новой датой", changed
+          and "02.12.2026 10:00" in page.read_text(encoding="utf-8"))
 print(f"\nИтого: {ok} PASS, {bad} FAIL"); sys.exit(1 if bad else 0)

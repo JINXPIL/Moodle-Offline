@@ -127,6 +127,7 @@ BACKUP_DIR = "_бэкапы"
 
 # Паузы «как у человека» (секунды, случайно в диапазоне): страницы и файлы отдельно.
 PAGE_DELAY = (2.0, 5.0)
+COURSE_PAGE_DELAY = (1.5, 3.0)
 FILE_DELAY = (0.5, 1.5)
 RETRIES = 6
 TIMEOUT = 60
@@ -2724,6 +2725,25 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 {{body}}
 </body></html>"""
 
+_PAGE_SAVED_AT = re.compile(r'^<div class="mo-meta">[^\n]*?<br>Сохранено (\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}) · <a', re.M)
+
+
+def write_course_page(path, *, title, css, course, section, src, body):
+    """Сохраняет прежнюю дату, если содержимое офлайн-страницы совпадает."""
+    def page(stamp):
+        return render(PAGE_TEMPLATE, title=title, css=css, course=course, section=section,
+                      date=stamp, src=src, body=body)
+
+    try:
+        with fopen(path, "r", encoding="utf-8", newline="") as f:
+            previous = f.read()
+        stamp = _PAGE_SAVED_AT.search(previous)
+        if stamp and previous == page(stamp.group(1)):
+            return False
+    except (OSError, UnicodeError):
+        pass
+    return write_text_atomic(path, page(datetime.now().strftime("%d.%m.%Y %H:%M")))
+
 
 def render(tpl: str, **kw) -> str:
     for k, v in kw.items():
@@ -2985,13 +3005,11 @@ class Processor:
                         el[attr] = quote(posixpath.relpath(rec["path"], ANNOUNCE_DIR))
                         continue
                 el[attr] = strip_sesskey(u)
-        html_text = render(PAGE_TEMPLATE, title=htmllib.escape(title), css=PAGE_CSS, course=htmllib.escape(course.fullname),
-                           section=ANNOUNCE_DIR, date=datetime.now().strftime("%d.%m.%Y %H:%M"),
-                           src=htmllib.escape(page_url), body=str(frag))
         path = layout.course_dir / Path(*rel_html.parts)
-        write_text_atomic(path, html_text)
+        changed = write_course_page(path, title=htmllib.escape(title), css=PAGE_CSS, course=htmllib.escape(course.fullname),
+                                    section=ANNOUNCE_DIR, src=htmllib.escape(page_url), body=str(frag))
         rel_out = (layout.course_rel / rel_html).as_posix()
-        self.rep.saved(rel_out, title, fsize(path), "page")
+        self.rep.saved(rel_out, title, fsize(path), "page" if changed else "skipped")
         return rel_out
 
     def handle(self, s, it):
@@ -3368,11 +3386,10 @@ class Processor:
                         el[attr] = u
                 else:
                     el[attr] = strip_sesskey(u)
-        html_text = render(PAGE_TEMPLATE, title=htmllib.escape(title or it.name), css=PAGE_CSS,
-                           course=htmllib.escape(self.course.fullname), section=htmllib.escape(s.name),
-                           date=datetime.now().strftime("%d.%m.%Y %H:%M"), src=htmllib.escape(page_url), body=str(frag))
         abs_html = self.layout.abs(rel_html)
-        changed = write_text_atomic(abs_html, html_text)
+        changed = write_course_page(abs_html, title=htmllib.escape(title or it.name), css=PAGE_CSS,
+                                    course=htmllib.escape(self.course.fullname), section=htmllib.escape(s.name),
+                                    src=htmllib.escape(page_url), body=str(frag))
         self.rep.saved((self.layout.course_rel / rel_html).as_posix(), title or it.name, fsize(abs_html),
                        "page" if changed else "skipped")
         it.files.append({"path": rel_html.as_posix(), "title": "страница (HTML)" + (suffix and f" {suffix.strip(' —')}"),
@@ -3380,7 +3397,11 @@ class Processor:
         if self.browser and self.pdf_on:
             rel_pdf = rel_html.with_suffix(".pdf")
             abs_pdf = self.layout.abs(rel_pdf)
-            if changed or not fexists(abs_pdf):
+            try:
+                pdf_current = os.stat(fsp(abs_pdf)).st_mtime_ns >= os.stat(fsp(abs_html)).st_mtime_ns
+            except OSError:
+                pdf_current = False
+            if changed or not pdf_current:
                 self.control.checkpoint()
                 self.rep.file_start(f"создаю PDF: {rel_pdf.name}", None, 0, True)
                 ok_pdf = html_to_pdf(self.browser, abs_html, abs_pdf)
@@ -4063,7 +4084,7 @@ def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
     settings["base_url"] = base
     control = Control()
     control.reporter = rep
-    client = MoodleClient(base, page_delay=parse_delay(args.page_delay or settings.get("page_delay"), PAGE_DELAY),
+    client = MoodleClient(base, page_delay=parse_delay(args.page_delay or settings.get("page_delay"), COURSE_PAGE_DELAY),
                           file_delay=parse_delay(args.file_delay or settings.get("file_delay"), FILE_DELAY),
                           wait_minutes=int(settings.get("wait_minutes", WAIT_SERVER_MINUTES)),
                           use_system_proxy=bool(settings.get("use_system_proxy") or args.use_proxy),
@@ -4841,7 +4862,7 @@ def cli_main(argv=None) -> int:
     p.add_argument("--index", action="store_true", help="в режиме 2 тоже создавать оглавление")
     p.add_argument("--original-names", action="store_true", help="называть файлы как на сервере, а не как элементы курса")
     p.add_argument("--no-reserve", action="store_true", help="не хранить прежние версии файлов, которые преподаватель заменил (по умолчанию хранятся в папке «_Резерв» курса)")
-    p.add_argument("--page-delay", help="пауза между страницами, сек (по умолчанию 2-5)")
+    p.add_argument("--page-delay", help="пауза между страницами Moodle, сек (по умолчанию 1.5–3)")
     p.add_argument("--file-delay", help="пауза между файлами, сек (по умолчанию 0.5-1.5)")
     p.add_argument("--hours", help="тихие часы: работать только в это время, например 01:00-07:00")
     p.add_argument("--retries", type=int, default=RETRIES)
@@ -5038,7 +5059,7 @@ def cli_main(argv=None) -> int:
     client = MoodleClient(base, timeout=args.timeout, retries=args.retries, use_system_proxy=use_proxy,
                           wait_minutes=args.wait_minutes if args.wait_minutes is not None
                           else int(settings.get("wait_minutes", WAIT_SERVER_MINUTES)),
-                          page_delay=parse_delay(args.page_delay or settings.get("page_delay"), PAGE_DELAY),
+                          page_delay=parse_delay(args.page_delay or settings.get("page_delay"), COURSE_PAGE_DELAY),
                           file_delay=parse_delay(args.file_delay or settings.get("file_delay"), FILE_DELAY),
                           control=control, reporter=rep,
                           debug_dir=(Path(args.out or settings.get("out_dir") or DEFAULT_OUT) / "_debug") if args.save_html else None)

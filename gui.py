@@ -441,7 +441,7 @@ class App:
         st = self.settings
         return mo.MoodleClient(
             base or st.get("base_url") or mo.DEFAULT_URL,
-            page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY),
+            page_delay=mo.parse_delay(st.get("page_delay"), mo.COURSE_PAGE_DELAY),
             file_delay=mo.parse_delay(st.get("file_delay"), mo.FILE_DELAY),
             wait_minutes=int(st.get("wait_minutes", mo.WAIT_SERVER_MINUTES)),
             use_system_proxy=bool(st.get("use_system_proxy")),
