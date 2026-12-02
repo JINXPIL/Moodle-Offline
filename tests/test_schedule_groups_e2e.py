@@ -173,6 +173,14 @@ try:
           browser.try_eval.call_count == 1
           and sum(args == ("Page.reload", {"ignoreCache": True}) for args, _ in browser.call.call_args_list) == 1
           and j.checked_weeks == {date(2027, 1, 11)} and bool(from_browser))
+    browser.reset_mock()
+    browser.html.side_effect = ["", "", "", personal, personal]
+    browser.try_eval.return_value = "click"
+    j.checked_weeks = set()
+    with stub("cdp.open_authed", return_value=nullcontext(browser)):
+        from_browser = j._personal_browser(browser.url.return_value, [(20, date(2027, 1, 11))], portal)
+    check("личное расписание: ожидаем обновления страницы после клика по неделе",
+          browser.try_eval.call_count == 1 and j.checked_weeks == {date(2027, 1, 11)} and bool(from_browser))
 
     exam = {"date": "2027-01-18", "n": 5, "lesson": "Защита программ и данных", "type": "6", "subgroup": 1}
     old_exam = dict(exam, date="2027-01-25", lesson="Физические основы защиты информации")
@@ -276,6 +284,24 @@ try:
           and available()["short"]["schedule"] == sched.SOURCES["schedule"]["short"]
           and available()["sources"] == sched.DEFAULT_SOURCES
           and not set(sched.SOURCE_SETTINGS).intersection(APP.vault.load_settings()))
+    check("ручной вход требует логин и пароль",
+          not call("/api/schedule/personal", {"username": "student", "password": ""})["ok"])
+    secret_before = APP.vault.load_secret()
+    with stub.object(sched, "ScheduleJob") as factory:
+        fake = factory.return_value
+        fake.errors = {}
+        fake.excel_out = None
+        fake.cookies_out = [{"name": "temporary"}]
+        fake.run.return_value = {"range": ["2027-01-11", "2027-01-17"], "total": 475, "per_source": {"timetable": 3}}
+        started = call("/api/schedule/personal", {"username": " student ", "password": "test-only",
+                                                 "range": "custom", "from": "2027-01-11", "to": "2027-01-17"})
+        result = wait_idle()
+        args, kwargs = factory.call_args
+        check("ручной вход обновляет только личное расписание за выбранный период",
+              started["ok"] and result["ok"] and "3 пар" in result["text"] and args[2] == ["timetable"]
+              and kwargs["creds"] == ("student", "test-only") and kwargs["cookies"] == []
+              and fake.run.call_args.args == ("custom", "2027-01-11", "2027-01-17"))
+    check("учётные данные ручного входа не сохраняются", APP.vault.load_secret() == secret_before)
 finally:
     M.stop()
 print("FAILS:", FAILS); sys.exit(1 if FAILS else 0)

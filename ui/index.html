@@ -1488,6 +1488,16 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <div class="field"><label>Группа</label><select class="txt" id="schGrpSel"></select></div>
               <p class="hint" id="schPickHint"></p></details>
             <div class="srclist" id="schSources"></div>
+            <details class="adv hidden" id="schPersonalLogin">
+              <summary>Вход в личное расписание СевГУ</summary>
+              <p class="hint" id="schPersonalState"></p>
+              <form id="schPersonalForm" autocomplete="off">
+                <div class="field"><label for="schPersonalUser">Логин СевГУ</label><input class="txt" id="schPersonalUser" autocomplete="off" autocapitalize="off" required></div>
+                <div class="field"><label for="schPersonalPass">Пароль СевГУ</label><input class="txt" id="schPersonalPass" type="password" autocomplete="off" required></div>
+                <button class="btn" type="submit" id="schPersonalGo">Войти и обновить личное расписание</button>
+                <p class="hint">Вход для одного обновления. Программа не сохраняет пароль и использует выбранный период для офлайна.</p>
+              </form>
+            </details>
             <details class="adv"><summary>Адреса источников</summary>
               <div class="sch-site-list" id="schSites"></div>
               <details class="adv"><summary>Управление источниками</summary><div id="schUrls"></div>
@@ -3687,6 +3697,7 @@ function renderJob(j){
   }
   if (elapsed) $("#nowSpeed").textContent += ($("#nowSpeed").textContent ? " · " : "") + elapsed;
   $("#schSave").disabled = !!sch;
+  $("#schPersonalGo").disabled = busy || schPersonalStarting;
   $("#schJobProgress").classList.toggle("hidden", !sch);
   if (sch) $("#schJobProgress").textContent = [j.state === "running" ? sch.step || "Подготовка расписания" : txt,
     j.state === "waiting_network" ? "Жду ответа источника" : sch.detail, elapsed].filter(Boolean).join(" · ");
@@ -5278,6 +5289,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#rdMod
 /* ── расписание ── */
 let SCH = null, schRange = "2weeks", GRP = null, schPending = "";
 let schEditingSource = "", schSourceBusy = false;
+let schPersonalStarting = false;
 function schSourceUrl(value){
   try {
     const url = new URL(value);
@@ -5322,7 +5334,12 @@ async function loadSchedule(reloadFrame = true){
   if (document.activeElement !== $("#schGroup")) $("#schGroup").value = SCH.group_name || SCH.group;
   $("#schGroupHint").textContent = SCH.group_name ? `Код в адресе сайта: ${SCH.group}. Можно писать и по-русски, и латиницей.` : "Пишите как на сайте (ИБ/б-25-2-о) или как в адресе (ib-b-25-2-o) — подойдёт любой вариант.";
   if (!GRP) loadGroups();
-  $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => `<label><span class="sw-t"><input type="checkbox" data-src="${esc(k)}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(SCH.titles[k])}${SCH.auth && SCH.auth[k] && !SCH.has_creds ? '<br><small class="muted">войдите в программе с «Запомнить меня» — логин и пароль те же, что в Moodle</small>' : ""}</span></label>`).join("");
+  $("#schSources").innerHTML = (SCH.order || Object.keys(SCH.titles)).map(k => `<label><span class="sw-t"><input type="checkbox" data-src="${esc(k)}" ${SCH.sources.includes(k) ? "checked" : ""}><span></span></span><span>${esc(SCH.titles[k])}</span></label>`).join("");
+  $("#schPersonalLogin").classList.toggle("hidden", !Object.hasOwn(SCH.urls, "timetable"));
+  $("#schPersonalState").textContent = SCH.has_creds
+    ? "При обычном обновлении программа попробует использовать текущий вход. Здесь можно войти вручную."
+    : "Введи учётные данные СевГУ, чтобы скачать личные пары, зачёты и экзамены.";
+  if (!$("#schPersonalUser").value) $("#schPersonalUser").value = SCH.username || "";
   $("#schXl").classList.toggle("hidden", !Object.hasOwn(SCH.urls, "excel"));
   schXlRender();
   $("#schSites").innerHTML = Object.keys(SCH.urls).map(k => {
@@ -5528,6 +5545,30 @@ function schPayload(start){
           schedule_pdf: $("#schPdf").checked, schedule_auto: $("#schAuto").checked, schedule_auto_range: $("#schAutoRange").value, start,
           range: schRange, from: $("#schFrom").value, to: $("#schTo").value};
 }
+$("#schPersonalForm").onsubmit = async e => {
+  e.preventDefault();
+  if (schPersonalStarting) return;
+  const {range, from, to} = schPayload(false);
+  if (range === "custom" && !(from && to)) return toast("Укажите даты «с» и «по»", "bad");
+  const password = $("#schPersonalPass");
+  schPersonalStarting = $("#schPersonalGo").disabled = true;
+  try {
+    const r = await api("/api/schedule/personal", {username:$("#schPersonalUser").value.trim(), password:password.value, range, from, to});
+    if (!r.ok) {
+      if (r.need_group) schGoGroup();
+      return toast(r.error || "Не удалось начать вход", "bad");
+    }
+    password.value = "";
+    $("#schPersonalLogin").open = false;
+    showDock();
+    toast("Вхожу в личное расписание СевГУ…");
+  } catch (err) {
+    toast("Не удалось связаться с программой", "bad");
+  } finally {
+    schPersonalStarting = false;
+    $("#schPersonalGo").disabled = !!S?.job && S.job.state !== "idle";
+  }
+};
 $$("#schRanges button").forEach(b => b.onclick = () => { schRange = b.dataset.r; $$("#schRanges button").forEach(x => x.classList.toggle("on", x === b)); $("#schCustom").classList.toggle("hidden", schRange !== "custom"); });
 $("#schSave").onclick = async () => { const p = schPayload(true); if (!p.schedule_sources.length) return toast("Выберите хотя бы один источник", "bad");
   if (schRange === "custom" && !(p.from && p.to)) return toast("Укажите даты «с» и «по»", "bad");

@@ -1592,7 +1592,9 @@ class App:
         info = {"group": slug, "group_name": gname, "need_group": not slug,
                 "sources": sched.selected_sources(st, catalog),
                 "order": list(catalog), "short": {k: v["short"] for k, v in catalog.items()},
-                "auth": {k: bool(v.get("auth")) for k, v in catalog.items()}, "has_creds": self._el_creds() is not None,
+                "auth": {k: bool(v.get("auth")) for k, v in catalog.items()},
+                "has_creds": bool(self._el_creds() or self._sso_cookies()),
+                "username": st.get("username") or "",
                 "urls": {k: v["url"] for k, v in catalog.items()},
                 "titles": {k: v["title"] for k, v in catalog.items()},
                 "sites": sched.source_sites(slug, catalog),
@@ -1628,6 +1630,17 @@ class App:
             info["profiles"] = []
         info["android_share"] = bool(ANDROID)
         return info
+
+    def schedule_personal_login(self, b):
+        username, password = b.get("username"), b.get("password")
+        if not isinstance(username, str) or not username.strip() or not isinstance(password, str) or not password:
+            return {"ok": False, "error": "Введите логин и пароль СевГУ"}
+        if "timetable" not in sched.source_catalog(self.settings):
+            return {"ok": False, "error": "Восстановите источник личного расписания в настройках"}
+        if not self.own_group():
+            return {"ok": False, "need_group": True, "error": "Сначала выберите свою группу"}
+        return self.start_job({"kind": "schedule", "personal_creds": (username.strip(), password),
+                               "range": b.get("range", "2weeks"), "from": b.get("from"), "to": b.get("to")})
 
     def schedule_change_source(self, b):
         key = b.get("id", "")
@@ -2325,25 +2338,35 @@ class App:
         st = self.settings
         if params.get("profile"):
             return self._schedule_job_other(params, t0)
+        personal_creds = params.pop("personal_creds", None)
         try:
+            source_settings = st
+            if personal_creds:
+                # Для ручного входа используем официальный адрес и отдельную сессию.
+                source_settings = {**st, "schedule_urls": {**(st.get("schedule_urls") or {}),
+                                                            "timetable": sched.SOURCES["timetable"]["url"]}}
             job = sched.ScheduleJob(Path(st.get("out_dir") or self.default_out), self.own_group(),
-                                    sched.selected_sources(st), self.rep, self.control,
-                                    source_settings=st, pdf=bool(st.get("schedule_pdf", True)),
+                                    ["timetable"] if personal_creds else sched.selected_sources(st), self.rep, self.control,
+                                    source_settings=source_settings, pdf=bool(st.get("schedule_pdf", True)),
                                     use_system_proxy=bool(st.get("use_system_proxy")),
                                     page_delay=mo.parse_delay(st.get("page_delay"), mo.PAGE_DELAY),
-                                    creds=self._el_creds(), cookies=self._sso_cookies(), excel=st.get("schedule_excel"),
+                                    creds=personal_creds or self._el_creds(), cookies=[] if personal_creds else self._sso_cookies(),
+                                    excel=st.get("schedule_excel"),
                                     progress=self.rep.schedule_progress)
             try:
                 res = job.run(params.get("range", "2weeks"), params.get("from"), params.get("to"))
             finally:
-                self._save_sso(job.cookies_out)
+                if not personal_creds:
+                    self._save_sso(job.cookies_out)
                 if job.excel_out:                   # файл нашли сами — запоминаем, чтобы в следующий раз не перебирать
                     with self.lock:
                         self.settings["schedule_excel"] = job.excel_out
                         self.save_settings()
             if job.errors and (res["total"] == 0 or all(n is None for n in res["per_source"].values())):
                 raise mo.MoodleError("; ".join(dict.fromkeys(job.errors.values())))
-            text = (f"Расписание сохранено за {mo.fmt_dur(time.monotonic() - t0)}: {res['total']} пар "
+            title = "Личное расписание" if personal_creds else "Расписание"
+            count = res["per_source"].get("timetable", 0) if personal_creds else res["total"]
+            text = (f"{title} сохранено за {mo.fmt_dur(time.monotonic() - t0)}: {count} пар "
                     f"({res['range'][0]} — {res['range'][1]})")
             if res.get("per_source", {}).get("excel"):
                 text += f". Из Excel-таблицы взят весь семестр ({res['per_source']['excel']} пар)"
@@ -4170,6 +4193,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.app.settings_reset(b))
         if p == "/api/schedule/source":
             return self._send(200, self.app.schedule_change_source(b))
+        if p == "/api/schedule/personal":
+            return self._send(200, self.app.schedule_personal_login(b))
         if p == "/api/schedule/save":
             with self.app.lock:
                 for k in ("schedule_group", "schedule_sources", "schedule_pdf", "schedule_auto", "schedule_auto_range"):
