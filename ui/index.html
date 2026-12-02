@@ -1528,6 +1528,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <select id="schAutoRange" class="txt" style="max-width:190px"><option value="2weeks">2 недели</option><option value="month">Месяц</option><option value="session">Сессия</option><option value="semester">До конца семестра</option></select></div>
             <div class="hint hidden" id="schLimit" style="margin:6px 0 0"></div>
             <button class="btn primary big" id="schSave" style="margin-top:10px">Сохранить для офлайна</button>
+            <p class="hint hidden" id="schJobProgress"></p>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
               <button class="btn" id="schOpen">Открыть в браузере</button><button class="btn" id="schIcs">В календарь (.ics)</button><button class="btn" id="schSnaps">Снимки страниц</button></div>
             <p class="hint">Данные копятся: сохранили месяц, потом неделю — месяц не пропадёт. Официальные сайты СевГУ открываются через Edge или Chrome в фоне, как в обычном браузере.</p>
@@ -1702,9 +1703,9 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
     <div class="dock-body">
       <div class="now">
-        <div><div class="k">Курс</div><div class="v" id="nowCourse">—</div></div>
-        <div><div class="k">Элемент</div><div class="v" id="nowItem">—</div></div>
-        <div><div class="k">Файл</div><div class="v" id="nowFile">—</div></div>
+        <div><div class="k" id="nowCourseLabel">Курс</div><div class="v" id="nowCourse">—</div></div>
+        <div><div class="k" id="nowItemLabel">Элемент</div><div class="v" id="nowItem">—</div></div>
+        <div><div class="k" id="nowFileLabel">Файл</div><div class="v" id="nowFile">—</div></div>
         <div class="bar" id="nowBar"><i></i></div>
         <div class="nums"><span id="nowBytes"></span><span id="nowSpeed"></span></div>
         <div class="ctrl">
@@ -3650,22 +3651,29 @@ function renderDownloadQueue(j){
   const rows = ids.map((id, i) => `<li>${esc(names.get(id) || `Курс №${id}`)}${i < armed.length ? "<small>Ждёт Moodle</small>" : ""}</li>`).join("");
   if (queueRows !== rows) $("#queueCourses").innerHTML = queueRows = rows;
 }
+let scheduleOutputSeen = null;
 function renderJob(j){
+  const busy = j.state !== "idle";
+  const sch = busy && (j.kind === "schedule" || j.schedule_step) ? (j.schedule_step || {}) : null;
+  const elapsed = sch && j.started ? "Прошло " + dur(Math.max(0, Date.now() / 1000 - j.started)) : "";
   let [txt, cls] = STATE_TXT[j.state] || [j.state, ""];
   if (j.state === "idle" && j.armed) [txt, cls] = ["Жду, когда сервер поднимется", "wait"];
   else if (j.state === "idle" && j.result) [txt, cls] = [j.result.ok ? "Готово" : (j.result.aborted === "stopped" ? "Остановлено" : "Прервано"), j.result.ok ? "done" : "down"];
-  $("#jobState").textContent = j.state === "running" && j.auto_section ? "Автообновление · " + j.auto_section : txt;
+  $("#jobState").textContent = j.state === "running" && sch ? "Обновляю расписание"
+    : j.state === "running" && j.auto_section ? "Автообновление · " + j.auto_section : txt;
   $("#jobState").className = "state " + cls;
   const c = j.counts || {};
   $("#counts").textContent = (c.new || c.skipped || c.failed) ? `новых ${c.new} · ${hsize(c.bytes)} · уже было ${c.skipped}` + (c.failed ? ` · ошибок ${c.failed}` : "") : "";
   renderDownloadQueue(j);
-  const busy = j.state !== "idle";
   $(".dock .now").classList.toggle("idle", !busy && !j.armed);
   $(".dock .now").classList.toggle("waiting", !busy && !!j.armed);
   $("#pauseBtn").disabled = !busy || j.state === "stopping"; $("#skipBtn").disabled = !j.file; $("#stopBtn").disabled = !busy && !j.armed;
   $("#pauseBtn span").textContent = j.state === "paused" ? "Продолжить" : "Пауза";
-  $("#nowCourse").textContent = j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—";
-  $("#nowItem").textContent = j.item ? `${j.item.kind} · ${j.item.name} (${j.item.i}/${j.item.n})` : "—";
+  $("#nowCourseLabel").textContent = sch ? "Задача" : "Курс";
+  $("#nowItemLabel").textContent = sch ? "Этап" : "Элемент";
+  $("#nowFileLabel").textContent = sch ? "Сейчас" : "Файл";
+  $("#nowCourse").textContent = sch ? "Расписание" : j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—";
+  $("#nowItem").textContent = sch ? (sch.step || "Подготовка расписания") : j.item ? `${j.item.kind} · ${j.item.name} (${j.item.i}/${j.item.n})` : "—";
   const f = j.file, bar = $("#nowBar");
   if (f) {
     $("#nowFile").textContent = f.title;
@@ -3673,8 +3681,19 @@ function renderJob(j){
     $("#nowBytes").textContent = f.total ? `${hsize(f.done)} из ${hsize(f.total)} · ${(100 * f.done / f.total).toFixed(0)}%` : hsize(f.done);
     $("#nowSpeed").textContent = f.speed > 1 ? `${hsize(f.speed)}/с` + (f.eta != null ? ` · осталось ${dur(f.eta)}` : "") : "";
   } else {
-    $("#nowFile").textContent = busy ? (j.state === "waiting_network" ? "сервер недоступен, проверяю каждые 30–60 с" : "открываю страницы курса…") : "—";
+    $("#nowFile").textContent = sch ? (j.state === "waiting_network" ? "Жду ответа источника" : sch.detail || "Подключаю источники")
+      : busy ? (j.state === "waiting_network" ? "сервер недоступен, проверяю каждые 30–60 с" : "открываю страницы курса…") : "—";
     bar.classList.toggle("indet", busy && j.state === "running"); $("#nowBar i").style.width = busy ? "" : "0"; $("#nowBytes").textContent = ""; $("#nowSpeed").textContent = "";
+  }
+  if (elapsed) $("#nowSpeed").textContent += ($("#nowSpeed").textContent ? " · " : "") + elapsed;
+  $("#schSave").disabled = !!sch;
+  $("#schJobProgress").classList.toggle("hidden", !sch);
+  if (sch) $("#schJobProgress").textContent = [j.state === "running" ? sch.step || "Подготовка расписания" : txt,
+    j.state === "waiting_network" ? "Жду ответа источника" : sch.detail, elapsed].filter(Boolean).join(" · ");
+  const scheduleOutput = sch?.revision ? j.started + "|" + sch.revision : null;
+  if (scheduleOutput && scheduleOutput !== scheduleOutputSeen && view === "schedule") {
+    scheduleOutputSeen = scheduleOutput;
+    loadSchedule();
   }
   if (typeof j.dseq === "number") {
     if (j.dseq < dseqSeen) { DL = []; dseqSeen = -1; dlSig = ""; }       // программа перезапускалась — просим список заново

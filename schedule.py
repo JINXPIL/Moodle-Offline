@@ -926,7 +926,7 @@ def resolve_range(kind: str, start: str | None = None, end: str | None = None, t
 class ScheduleJob:
     def __init__(self, out_dir: Path, group: str, sources: list[str], rep: mo.Reporter, control: mo.Control,
                  urls: dict | None = None, pdf=True, use_system_proxy=False, page_delay=mo.PAGE_DELAY,
-                 creds=None, cookies=None, excel=None, profile: str | None = None, source_settings=None):
+                 creds=None, cookies=None, excel=None, profile: str | None = None, source_settings=None, progress=None):
         """profile — код группы чужого расписания: всё складывается в Расписание/Другие группы/<код>/, свои данные не трогаем."""
         self.profile = profile or None
         self.own = not self.profile
@@ -938,6 +938,7 @@ class ScheduleJob:
         self.sources = [s for s in self.catalog if s in sources]
         self.urls = {k: (urls or {}).get(k) or v["url"] for k, v in self.catalog.items()}
         self.rep, self.control = rep, control
+        self.progress = progress or (lambda *args, **kwargs: None)
         self.pdf = pdf
         self.browser = mo.find_browser()
         self.use_system_proxy = use_system_proxy
@@ -1016,12 +1017,14 @@ class ScheduleJob:
         self.excel_links_seen = []
         self.excel_selected_url = ""
         self.public_unconfirmed_weeks = set()
+        self.public_pdfs = None
         self.errors.clear()
         self.unconfirmed_weeks = set()
-        for src in self.sources:
+        for i, src in enumerate(self.sources, 1):
             self.control.checkpoint()
             self.checked_weeks = None
             title = self.catalog[src]["title"]
+            self.progress(f"Источник {i} из {len(self.sources)}", self.catalog[src]["short"])
             self.rep.log(f"━━━ {title} ━━━")
             try:
                 if src == "schedule" and self.urls[src] == SOURCES[src]["url"]:
@@ -1043,6 +1046,9 @@ class ScheduleJob:
                 self._store(src, a, b, lessons, extra=extra, weeks=self.checked_weeks)
                 results[src] = len(lessons)
                 self.rep.log(f"  ✓ пар найдено: {len(lessons)}")
+                if src == "schedule" and i < len(self.sources):
+                    self.write_outputs()
+                    self.progress("Расписание группы сохранено", "Проверяю дополнительные источники", saved=True)
             except (mo.NetworkDown, mo.Stopped, KeyboardInterrupt):
                 raise
             except Exception as e:
@@ -1053,7 +1059,10 @@ class ScheduleJob:
             added = self._supplement_excel_session(a, b)
             if added:
                 results[SESSION_EXCEL_SRC] = added
+        self.progress("Сохраняю расписание", "Обновляю офлайн-страницу и календарь")
         merged = self.write_outputs()
+        if self.public_pdfs and self.browser:
+            self._sevsu_pdfs(*self.public_pdfs)
         self.stats["lessons"] = len(merged)
         published = self.site_info.get("published_until", "")
         notes = []
@@ -1273,8 +1282,9 @@ class ScheduleJob:
         if not chosen:
             self.rep.log("  файл ещё не выбран — ищу подходящий по курсу и группе (скачиваю по очереди, пока не найду свою группу)")
         last_err = None
-        for cand in cands:
+        for i, cand in enumerate(cands, 1):
             self.control.checkpoint()
+            self.progress(f"Excel · файл {i} из {len(cands)}", cand["text"])
             data, name = self._excel_fetch(cand["url"], root, referer=page, link=cand)
             try:
                 lessons, info = xs.parse_workbook(data, self.group)
@@ -1310,8 +1320,10 @@ class ScheduleJob:
             candidates.append(link)
         root = self.root / "excel"
         found, names, confirmed = [], [], set()
-        for link in candidates[:EXCEL_TRY]:
+        candidates = candidates[:EXCEL_TRY]
+        for i, link in enumerate(candidates, 1):
             self.control.checkpoint()
+            self.progress(f"Таблицы сессии · файл {i} из {len(candidates)}", link["text"])
             try:
                 data, name = self._excel_fetch(link["url"], root, referer=self.urls["excel"], link=link)
                 lessons, _ = xs.parse_workbook(data, self.group)
@@ -1488,6 +1500,7 @@ class ScheduleJob:
             if not 1 <= week <= 52:
                 m += timedelta(days=7)
                 continue
+            self.progress(f"Расписание группы · неделя {week}", f"Сверяю данные за {m:%d.%m}–{m + timedelta(days=6):%d.%m}")
             url = f"{SEVSU_BASE}/api/schedule?" + urlencode({"v": SEVSU_API_V, "section": section, "group": name, "week": week})
             snapshot = snapshot_dir / f"{m:%Y-%m-%d}_неделя_{week}.json"
             previous_revision = None
@@ -1527,7 +1540,7 @@ class ScheduleJob:
                 pdf_weeks.append((week, m))
             m += timedelta(days=7)
         if self.pdf and self.browser and pdf_weeks:
-            self._sevsu_pdfs(page_url, pdf_weeks)
+            self.public_pdfs = (page_url, pdf_weeks)
         if not self.checked_weeks:
             raise mo.MoodleError("сайт не подтвердил ни одну неделю повторной проверкой. Сохранённое расписание оставлено на месте")
         return out
@@ -1572,17 +1585,23 @@ class ScheduleJob:
         """Снимки «как на сайте» (PDF) — сайт сам переключает недели в выпадающем списке."""
         import cdp
         d = self.root / "снимки" / "schedule"
+        self.progress("Снимки PDF", "Расписание уже сохранено. Открываю фоновый браузер", saved=True)
         try:
-            with cdp.Browser(self.browser, timeout=45, direct=not self.use_system_proxy) as br:
+            with cdp.Browser(self.browser, timeout=12, direct=not self.use_system_proxy) as br:
                 br.goto(page_url, settle=6)
-                for week, m in weeks:
+                for i, (week, m) in enumerate(weeks, 1):
                     self.control.checkpoint()
-                    if br.try_eval(f"({cdp.JS_PICK})({int(week)})", ""):
-                        br.wait_loaded(15)
-                        br.settle(8)
+                    self.progress(f"Снимки PDF · {i} из {len(weeks)}",
+                                  f"Расписание уже сохранено. Снимок недели {m:%d.%m}")
+                    if not br.try_eval(f"({cdp.JS_PICK})({int(week)})", "") or not br.wait_loaded(8):
+                        self.rep.log(f"  PDF: неделя {week} на странице не открылась", "warn")
+                        continue
+                    br.settle(5)
                     if br.pdf(d / f"{m:%Y-%m-%d}_неделя_{week}.pdf"):
                         self.stats["snapshots"] += 1
-                    self.control.sleep(random.uniform(1.0, 2.0))
+                    else:
+                        self.rep.log(f"  PDF: не удалось напечатать неделю {week}", "warn")
+                        break
             self._browser_result(True)
         except (mo.Stopped, KeyboardInterrupt):
             raise
@@ -1623,6 +1642,7 @@ class ScheduleJob:
             target = links.get(week) or (final if text and m == cur else "")
             if not target:
                 continue
+            self.progress(f"Личное расписание · неделя {week}", f"Сверяю данные за {m:%d.%m}–{m + timedelta(days=6):%d.%m}")
             def read(_):
                 r2 = portal.c.request("GET", target, kind="page", referer=final, headers=FRESH_SCHEDULE)
                 return self._personal_answer(portal.c._text(r2), m) if r2.status_code < 400 else None
@@ -1637,6 +1657,7 @@ class ScheduleJob:
             self.rep.log(f"  неделя {week} ({m:%d.%m}): пар {len(l2)}")
         missing = [(w, m) for w, m in need if m not in self.checked_weeks]
         if missing and self.browser:
+            self.progress("Личное расписание", "Открываю фоновый браузер для проверки недель")
             out.extend(self._personal_browser(url, missing, portal))
         self.unconfirmed_weeks.update(m for _, m in missing if m not in self.checked_weeks)
         if not self.checked_weeks:
@@ -1682,6 +1703,7 @@ class ScheduleJob:
                 br.call("Network.setCacheDisabled", {"cacheDisabled": True}, session=True)
                 html0 = br.html()
                 for week, m in weeks:
+                    self.progress(f"Личное расписание · неделя {week}", f"Перепроверяю страницу за {m:%d.%m}–{m + timedelta(days=6):%d.%m}")
                     def read(attempt):
                         if attempt:
                             self.control.sleep(random.uniform(*self.page_delay))
