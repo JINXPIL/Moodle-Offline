@@ -173,6 +173,14 @@ try:
           browser.try_eval.call_count == 1
           and sum(args == ("Page.reload", {"ignoreCache": True}) for args, _ in browser.call.call_args_list) == 1
           and j.checked_weeks == {date(2027, 1, 11)} and bool(from_browser))
+    browser.reset_mock()
+    browser.html.side_effect = ["", "", "", personal, personal]
+    browser.try_eval.return_value = "click"
+    j.checked_weeks = set()
+    with stub("cdp.open_authed", return_value=nullcontext(browser)):
+        from_browser = j._personal_browser(browser.url.return_value, [(20, date(2027, 1, 11))], portal)
+    check("личное расписание: ожидаем обновления страницы после клика по неделе",
+          browser.try_eval.call_count == 1 and j.checked_weeks == {date(2027, 1, 11)} and bool(from_browser))
 
     exam = {"date": "2027-01-18", "n": 5, "lesson": "Защита программ и данных", "type": "6", "subgroup": 1}
     old_exam = dict(exam, date="2027-01-25", lesson="Физические основы защиты информации")

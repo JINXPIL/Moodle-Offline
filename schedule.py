@@ -22,6 +22,7 @@ import random
 import re
 import subprocess
 import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urljoin, urlparse, urlunparse
@@ -2209,7 +2210,7 @@ html.wide main{padding:14px 16px 40px}
   <div class="fscrim" id="fscrim"></div>
   <div class="fpanel" id="fpanel">
     <div class="fhead"><b>Фильтры и настройки</b><button class="ib" id="fclose" aria-label="Закрыть"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div class="fg" id="whoBox"><label>Показывать</label><div class="seg" id="who"><button data-w="me">Моё</button><button data-w="group">Вся группа</button></div></div>
+    <div class="fg" id="whoBox"><label>Показывать</label><div class="seg" id="who"><button data-w="me" title="Показывает расписание группы за недели, которых нет в личном расписании">Моё</button><button data-w="group">Вся группа</button></div></div>
     <div class="fg"><label>Подгруппа</label><div class="seg" id="sub"><button data-s="">Все</button><button data-s="1">1</button><button data-s="2">2</button></div></div>
     <details class="streams" id="streams"><summary>Потоки (по выбору)</summary><div class="box">
       <div class="seg" id="smode"><button data-m="off">Все</button><button data-m="mark">Выделять мои</button><button data-m="hide">Только мои</button></div>
@@ -2285,6 +2286,8 @@ applyLook();
 const eff = () => printing ? "week" : q ? "list" : (view || (WIDE.matches ? "week" : "day"));
 let kinds = new Set(JSON.parse(LS.get("rs_kinds", "[]")));
 const hasMe = L.some(l => (l.src || []).includes("timetable")), hasGroup = L.some(l => (l.src || []).some(s => s !== "timetable"));
+const weekKey = day => iso(mondayOf(parse(day)));
+const personalWeeks = new Set(L.filter(l => (l.src || []).includes("timetable")).map(l => weekKey(l.date)));
 let who = hasMe ? LS.get("rs_who", "me") : "group";
 const streamList = [...new Map([...(M.streams || []).map(x => [x.code, x.lesson]), ...L.filter(l => l.stream).map(l => [l.stream, l.subject])]).entries()]
   .filter(([c]) => c).sort((a, b) => a[0].localeCompare(b[0]));
@@ -2296,9 +2299,10 @@ let cur = new Date(today);
 if (L.length) { const f = parse(L[0].date), la = parse(L[L.length - 1].date); if (cur < f) cur = f; else if (cur > la) cur = la; }
 
 /* ---- фильтры ---- */
+const usesPersonal = l => who === "me" && personalWeeks.has(weekKey(l.date));
 const srcOk = l => { const s = l.src || []; if (!hasMe || !hasGroup) return true;
-  return who === "me" ? s.includes("timetable") : s.some(x => x !== "timetable"); };
-const streamOk = l => !l.stream || smode !== "hide" || mine.has(l.stream) || (who === "me" && hasMe);
+  return usesPersonal(l) ? s.includes("timetable") : s.some(x => x !== "timetable"); };
+const streamOk = l => !l.stream || smode !== "hide" || mine.has(l.stream) || usesPersonal(l);
 const ok = l => srcOk(l) && streamOk(l) && (!sub || !l.subgroup || l.subgroup === sub) && !kinds.has(l.kind || "other") &&
   (!q || [l.subject, l.teacher, l.room, l.type, l.address, l.stream].join(" ").toLowerCase().includes(q));
 const on = d => (byDate.get(d) || []).filter(ok);
