@@ -187,6 +187,8 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .tab.on{background:var(--raised);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .dock-body{height:260px;display:grid;grid-template-columns:360px 1fr;border-top:1px solid var(--line);min-height:0}
 .dock.collapsed .dock-body{display:none}
+.dock-body:has(.now.idle):not(:has(.schedule-result:not(:empty))){grid-template-columns:1fr}
+.dock .now.idle{display:none}
 .dock:not(.collapsed) #collapse svg{transform:rotate(180deg)}
 #collapse svg{transition:transform .15s}
 .now{padding:14px 18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -803,7 +805,6 @@ body.android .no-android{display:none!important}
   .dock-body{flex:1;min-height:0;height:auto;max-height:none;display:flex;flex-direction:column;overflow:hidden}
   .dock-body .list,.dock-body .log{flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
   .dock .now{display:flex;flex:none;padding:10px 12px;gap:6px}   /* в @media 980 .now скрыт — на телефоне в листе он нужен: там «Пауза» и «Стоп» */
-  .dock .now.idle{display:none}
   /* курс: кнопки «Открыть здесь / На сайте» — под текстом, а не справа (справа они съедали ширину, и текст шёл по слову в строке) */
   .mi{grid-template-columns:36px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
   .mi .side-b{grid-column:2;flex-wrap:wrap;gap:6px!important}
@@ -1705,7 +1706,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </main>
   <section class="dock collapsed" id="dock">
     <div class="dock-head">
-      <h3>Загрузки</h3><span class="state" id="jobState">Ожидание</span><span class="counts" id="queueCount"></span><span class="counts" id="counts"></span>
+      <h3>Загрузки</h3><span class="state" id="jobState" role="status">Ожидание</span><span class="counts" id="jobDuration"></span><span class="counts" id="queueCount"></span><span class="counts" id="counts"></span>
       <button class="icon-btn" id="dockClose" title="Закрыть" aria-label="Закрыть"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <div class="tabs"><button class="tab on" data-tab="files">Файлы</button><button class="tab" data-tab="errors">Ошибки</button><button class="tab" data-tab="log">Журнал</button>
         <button class="icon-btn" id="collapse" title="Свернуть"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg></button></div>
@@ -3178,7 +3179,9 @@ function dgMeta(g){
   if (p.skip) parts.push(`уже было ${p.skip}`);
   if (p.fail) parts.push(`ошибок ${p.fail}`);
   if (!parts.length) parts.push(g.state === "now" ? "смотрю курс…" : "без новых файлов");
-  return (g.state === "now" ? "идёт сейчас · " : "") + parts.join(" · ");
+  if (g.state === "now") parts.unshift("идёт сейчас");
+  if (g.state === "stopped") parts.unshift("остановлено");
+  return parts.join(" · ");
 }
 function renderDl(){
   const list = $("#dlist"), files = $("#downloadFiles"), top = list.scrollTop, gs = dlGroups();
@@ -3207,27 +3210,28 @@ function renderDlBtn(j){
   b.dataset.st = waiting ? "armed" : j.state;
   strip.dataset.st = j.state;
   b.classList.toggle("busy", busy || waiting);
-  const pct = busy && o ? Math.min(99.9, o.pct) : 0;
-  $("#dlPct").textContent = waiting ? "…" : busy ? (o ? Math.floor(pct) + "%" : "…") : "";
+  const progressing = busy && j.state !== "stopping";
+  const pct = progressing && o ? Math.min(99.9, o.pct) : 0;
+  $("#dlPct").textContent = waiting ? "…" : busy ? (progressing && o ? Math.floor(pct) + "%" : "…") : "";
   b.classList.toggle("mark", !busy && !waiting && !!key && key !== dlAck && !dockOpen());
   b.classList.toggle("bad", !!failed);
-  b.title = busy || waiting ? "Загрузки: " + $("#jobState").textContent + (busy && o ? ", " + Math.round(pct) + "%" : "") : "Загрузки";
+  b.title = busy || waiting ? "Загрузки: " + $("#jobState").textContent + (progressing && o ? ", " + Math.round(pct) + "%" : "") : "Загрузки";
   b.setAttribute("aria-label", b.title);
-  strip.classList.toggle("on", busy);
-  strip.classList.toggle("indet", busy && !o);
-  strip.firstElementChild.style.width = busy && o ? pct.toFixed(1) + "%" : "";
+  strip.classList.toggle("on", progressing);
+  strip.classList.toggle("indet", progressing && !o);
+  strip.firstElementChild.style.width = progressing && o ? pct.toFixed(1) + "%" : "";
 }
 function renderOverall(j){
-  const o = j.overall, ov = $("#ovp"), busy = j.state !== "idle", fin = !busy && j.result && j.result.ok;
-  if (!o || (!busy && (j.armed || !j.result))) return ov.classList.add("hidden");
+  const o = j.overall, ov = $("#ovp");
+  if (!o || j.state === "idle" || j.state === "stopping") return ov.classList.add("hidden");
   ov.classList.remove("hidden");
-  const pct = fin ? 100 : Math.min(99.9, o.pct);
+  const pct = Math.min(99.9, o.pct);
   $("#ovBar i").style.width = pct.toFixed(1) + "%"; $("#ovPct").textContent = (pct >= 99.95 ? 100 : pct.toFixed(pct < 10 ? 1 : 0)) + "%";
   const el = j.started ? Math.max(0, Date.now() / 1000 - j.started) : 0, bits = [`курс ${o.ci} из ${o.cn}`];
   if (o.bytes) bits.push(hsize(o.bytes));
   if (j.state === "running" && j.file?.speed > 1) bits.push(`${hsize(j.file.speed)}/с`);
-  if (busy && j.state === "running" && el >= 30 && o.pct >= 3) bits.push(`осталось ≈ ${dur(el * (100 - o.pct) / o.pct)}`);
-  if (el) bits.push(fin ? `за ${dur(el)}` : `прошло ${dur(el)}`);
+  if (j.state === "running" && el >= 30 && o.pct >= 3) bits.push(`осталось ≈ ${dur(el * (100 - o.pct) / o.pct)}`);
+  if (el) bits.push(`прошло ${dur(el)}`);
   $("#ovInf").textContent = bits.join(" · ");
 }
 document.addEventListener("click", e => {
@@ -3668,16 +3672,21 @@ function renderJob(j){
   const elapsed = sch && j.started ? "Прошло " + dur(Math.max(0, Date.now() / 1000 - j.started)) : "";
   let [txt, cls] = STATE_TXT[j.state] || [j.state, ""];
   if (j.state === "idle" && j.armed) [txt, cls] = ["Жду, когда сервер поднимется", "wait"];
-  else if (j.state === "idle" && j.result) [txt, cls] = [j.result.ok ? "Готово" : (j.result.aborted === "stopped" ? "Остановлено" : "Прервано"), j.result.ok ? "done" : "down"];
+  else if (j.state === "idle" && j.result) [txt, cls] = j.result.aborted === "stopped" ? ["Остановлено", "pause"]
+    : j.result.ok ? ["Готово", "done"] : ["Прервано", "down"];
   $("#jobState").textContent = j.state === "running" && sch ? "Обновляю расписание"
     : j.state === "running" && j.auto_section ? "Автообновление · " + j.auto_section : txt;
   $("#jobState").className = "state " + cls;
+  $("#jobDuration").textContent = !busy && !j.armed && j.result && j.started && j.finished
+    ? dur(Math.max(0, j.finished - j.started)) : "";
   const c = j.counts || {};
   $("#counts").textContent = (c.new || c.skipped || c.failed) ? `новых ${c.new} · ${hsize(c.bytes)} · уже было ${c.skipped}` + (c.failed ? ` · ошибок ${c.failed}` : "") : "";
   renderDownloadQueue(j);
   $(".dock .now").classList.toggle("idle", !busy && !j.armed);
   $(".dock .now").classList.toggle("waiting", !busy && !!j.armed);
-  $("#pauseBtn").disabled = !busy || j.state === "stopping"; $("#skipBtn").disabled = !j.file; $("#stopBtn").disabled = !busy && !j.armed;
+  const stopping = j.state === "stopping";
+  $("#pauseBtn").disabled = !busy || stopping; $("#skipBtn").disabled = !j.file || stopping;
+  $("#stopBtn").disabled = stopping || (!busy && !j.armed);
   $("#pauseBtn span").textContent = j.state === "paused" ? "Продолжить" : "Пауза";
   $("#nowCourseLabel").textContent = sch ? "Задача" : "Курс";
   $("#nowItemLabel").textContent = sch ? "Этап" : "Элемент";
@@ -3685,7 +3694,10 @@ function renderJob(j){
   $("#nowCourse").textContent = sch ? "Расписание" : j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—";
   $("#nowItem").textContent = sch ? (sch.step || "Подготовка расписания") : j.item ? `${j.item.kind} · ${j.item.name} (${j.item.i}/${j.item.n})` : "—";
   const f = j.file, bar = $("#nowBar");
-  if (f) {
+  if (stopping) {
+    $("#nowFile").textContent = "Завершаю текущую операцию…";
+    bar.classList.remove("indet"); $("#nowBar i").style.width = "0"; $("#nowBytes").textContent = ""; $("#nowSpeed").textContent = "";
+  } else if (f && busy) {
     $("#nowFile").textContent = f.title;
     bar.classList.toggle("indet", !f.total); $("#nowBar i").style.width = f.total ? (100 * f.done / f.total).toFixed(1) + "%" : "";
     $("#nowBytes").textContent = f.total ? `${hsize(f.done)} из ${hsize(f.total)} · ${(100 * f.done / f.total).toFixed(0)}%` : hsize(f.done);

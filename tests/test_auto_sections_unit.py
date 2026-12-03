@@ -66,10 +66,15 @@ class AutoSectionsTest(unittest.TestCase):
             return {"ok": True}
 
         with patch.object(self.app, "_auto_section", side_effect=stop) as update:
-            st = self.run_auto(False)
+            st = self.run_auto(True)
         self.assertEqual(update.call_count, 1)
         self.assertEqual(self.app.last_result["aborted"], "stopped")
         self.assertEqual(st["pending_sections"], [])
+        self.assertFalse(st["running"])
+        self.assertLessEqual(self.app.job_started, self.app.job_finished)
+        finished = self.app.job_finished
+        self.app.stop_downloads()
+        self.assertEqual(self.app.job_finished, finished)
 
 
 if __name__ == "__main__":

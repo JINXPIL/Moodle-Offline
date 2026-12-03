@@ -297,11 +297,13 @@ class GuiReporter(mo.Reporter):
         if f:
             eta = (f["total"] - f["done"]) / f["speed"] if f["total"] and f["speed"] > 1 else None
             fs = {"title": f["title"], "total": f["total"], "done": f["done"], "speed": f["speed"], "eta": eta}
+        result = getattr(self.app, "last_result", None) or {}
+        ended = ("stopped" if result.get("aborted") == "stopped" else "done" if result.get("ok", True) else "fail")
         return {"lines": lines, "seq": self.seq, "downloads": downloads, "file": fs,
                 "course": self.course_info, "item": self.item_info, "schedule_step": self.schedule_step,
                 "counts": dict(self.counts),
                 "overall": self.overall(), "dseq": self.dseq,
-                "plan": [dict(p, state="done" if p["state"] == "now" and self.app.job_state == "idle" else p["state"])
+                "plan": [dict(p, state=ended if p["state"] == "now" and self.app.job_state == "idle" else p["state"])
                          for p in self.plan_courses]}
 
 
@@ -339,6 +341,7 @@ class App:
         self.job_hint = "running"
         self.job_kind = ""
         self.job_started = None
+        self.job_finished = None
         self.last_result = None
         self.armed = None             # параметры задания, которое стартует, когда сервер поднимется
         self.download_queue = deque()
@@ -680,11 +683,13 @@ class App:
                 parts.append("не удалось обновить: " + ", ".join(watch.SECTIONS[key] for key in failed))
             text = "Автообновление остановлено." if aborted else "Автообновление. " + (" · ".join(parts) or "Нет данных для обновления.")
             self.last_result = {"ok": not failed and not aborted, "text": text, "kind": "auto_sections", "aborted": aborted}
-            watch.record_result(self.data_dir, not failed or bool(aborted), text, time.time(),
-                                pending_sections=failed if not aborted else [])
-            self.rep.log(text)
-            self.auto_section = ""
-            self._finish_course_job(not control.stopped)
+            try:
+                watch.record_result(self.data_dir, not failed or bool(aborted), text, time.time(),
+                                    pending_sections=failed if not aborted else [])
+                self.rep.log(text)
+            finally:
+                self.auto_section = ""
+                self._finish_course_job(not control.stopped)
 
     def _auto_section(self, key, cfg):
         if key in ("courses", "calendar", "schedule"):
@@ -2237,6 +2242,8 @@ class App:
             self.job_kind = params.get("kind") or ("sync" if params.get("sync") else "full")
             self.active_course_ids = tuple(params.get("course_ids") or ()) if self.job_kind in ("full", "sync", "auto") else ()
             self.job_started = time.time()
+            self.job_finished = None
+            self.last_result = None
             self.control = mo.Control(mo.parse_hours(self.settings.get("quiet_hours"))
                                       if self.settings.get("quiet_hours_on") and params.get("kind") != "transfer" else None)
             self.control.reporter = self.rep
@@ -2318,11 +2325,15 @@ class App:
             if not managed:
                 self._finish_course_job(bool(res is not None and self.last_result and self.last_result.get("ok")))
 
+    def _mark_job_idle(self):
+        self.job_finished = time.time()
+        self.control = None
+        self.job_state = "idle"
+
     def _finish_course_job(self, completed):
         with self.lock:
             completed = completed and self.control and not self.control.stopped
-            self.job_state = "idle"
-            self.control = None
+            self._mark_job_idle()
             if completed and self.download_queue:
                 self.completed_course_ids.update(self.active_course_ids)
             self.active_course_ids = ()
@@ -2398,8 +2409,7 @@ class App:
                 self.rep.schedule_step = None
             if not params.get("managed"):
                 with self.lock:
-                    self.job_state = "idle"
-                    self.control = None
+                    self._mark_job_idle()
 
 
     def _schedule_job_other(self, params, t0):
@@ -2445,8 +2455,7 @@ class App:
                 book.delete_profile(out, slug)
         finally:
             with self.lock:
-                self.job_state = "idle"
-                self.control = None
+                self._mark_job_idle()
 
     # ── перенос данных на другое устройство (архив / Wi-Fi) ──
     def _tr_roots(self):
@@ -2537,8 +2546,7 @@ class App:
             if file:
                 mo.funlink(file)
             with self.lock:
-                self.job_state = "idle"
-                self.control = None
+                self._mark_job_idle()
 
     def _tr_finish(self, res, cats, took):
         """Применяет настройки и обновляет то, что программа держит в памяти; возвращает текст итога."""
@@ -3223,8 +3231,7 @@ class App:
                 self.client.control = self.idle_control
             if not params.get("managed"):
                 with self.lock:
-                    self.job_state = "idle"
-                    self.control = None
+                    self._mark_job_idle()
 
     # ── правила скачивания ──
     # ── «Что нового» ──
@@ -4387,7 +4394,8 @@ class Handler(BaseHTTPRequestHandler):
                       "has_cache": self.app.OFFLINE_FILE.exists()},
             "net": {**self.app.net, "checking": self.app.probe_lock.locked()}, "geo": self.app.geo,
             "job": {**self.app.download_queue_info(), "kind": self.app.job_kind,
-                    "started": self.app.job_started, "result": self.app.last_result, "auto_section": self.app.auto_section, **snap},
+                    "started": self.app.job_started, "finished": self.app.job_finished,
+                    "result": self.app.last_result, "auto_section": self.app.auto_section, **snap},
             "settings": {**{k: st.get(k) for k in ("mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours",
                                                    "quiet_hours_on", "schedule_on", "schedule_time", "wait_for_server",
                                                    "use_system_proxy", "original_names", "index_in_mode2", "no_geo_check", "android_wakelock")},
