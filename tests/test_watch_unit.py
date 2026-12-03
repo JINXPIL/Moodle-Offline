@@ -1,6 +1,6 @@
 """Таймер проверки Moodle и автообновление: настройки, окна, упал/ожил, «пора ли», замок, сверка диска."""
 import json, os, sys, tempfile, time
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -132,6 +132,15 @@ check("в окне → да", due(Aw, now=dt(f"{mon} 22:30"))[0] is True)
 na = w.next_auto(A, {"last_attempt": now.timestamp() - 10 * 60}, now)
 check("next_auto = последний запуск + every", na == datetime.fromtimestamp(now.timestamp() - 600 + 3600), str(na))
 check("next_auto выключено → None, никогда не запускалось → сейчас", w.next_auto(w.normalize({})["auto"], {}, now) is None and w.next_auto(A, {}, now) == now)
+failed = {"last_attempt": now.timestamp() - 70 * 60, "last_end": now.timestamp() - 10 * 60,
+          "last_failed": True, "pending_sections": ["courses"], "retries_used": 0}
+check("пауза повтора считается от окончания, даже если работа шла час", not due(st=failed)[0])
+check("следующий повтор совпадает с таймером", w.next_auto(A, failed, now) == now + timedelta(minutes=20))
+exhausted = {**failed, "retries_used": 1}
+check("лимит исчерпан: следующий запуск только по обычному интервалу",
+      not w.auto_retry(A, exhausted) and w.next_auto(A, exhausted, now) == now + timedelta(minutes=50))
+check("после остановки повтора нет", not w.auto_retry(A, {**failed, "pending_sections": []}))
+check("ноль отключает быстрые повторы", not w.auto_retry({**A, "retry_limit": 0}, failed))
 daily = {**A, "every": 1440}
 night_run = {"last_attempt": dt(f"{mon} 22:30").timestamp()}
 check("каждый день: повторно в тот же день не запускается", not due(daily, night_run, dt(f"{mon} 23:30"))[0])

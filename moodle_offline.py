@@ -697,6 +697,7 @@ class JobOptions:
     schedule_group: str = ""
     calendar_on: bool = False      # после курсов обновить календарь сроков (вызывающий включает сам)
     grades_on: bool = False        # после курсов прочитать оценки по всем курсам (один запрос; вызывающий включает сам)
+    skip_zip: bool = False         # пропустить архивы в этом запуске, включая правила отдельных курсов
 
 
 @dataclass
@@ -1305,7 +1306,7 @@ class MoodleClient:
                 if self.no_wait or not self.wait_for_server(f"Сервер Moodle упал ({code} {name})"):
                     raise NetworkDown(f"сервер отвечает {code}")
                 continue
-            if (code in SLEEP_STATUS and attempt < self.retries) or (code in RETRY_STATUS and attempt < 2):
+            if (code in SLEEP_STATUS and attempt < self.retries) or (code in RETRY_STATUS and attempt < min(2, self.retries)):
                 ra = r.headers.get("Retry-After")
                 r.close()
                 attempt += 1
@@ -3123,6 +3124,13 @@ class Processor:
             raise
         except SkipFile:
             self.fail(s, it, url, f"пропущено вручную: {title}")
+        except requests.HTTPError as e:
+            path = urlparse(url).path
+            if (e.response is not None and e.response.status_code == 404 and it.modtype == "attendance"
+                    and "/mod_attendance/intro/" in path and name_from_url(url) == "undraw_date_picker_gorr.png"):
+                self.rep.log("  Иллюстрация «Посещаемости» удалена с сайта (HTTP 404).", "debug")
+            else:
+                self.fail(s, it, url, f"{title}: {describe_error(e)}")
         except Exception as e:
             self.fail(s, it, url, f"{title}: {describe_error(e)}")
         return None
@@ -3557,18 +3565,31 @@ def _html_to_pdf(browser: Path, html_path: Path, pdf_path: Path, timeout: float)
     return False
 
 
-def _zip_add(z, full, arcname, compress) -> bool:
+def _zip_add(z, full, arcname, compress, control=None) -> bool:
     """Добавляет файл в архив; если файл занят другой программой — ждёт до ~15 с. False — так и не освободился."""
     for attempt in range(8):
         try:
-            z.write(full, arcname=arcname, compress_type=compress)
-            return True
+            src = open(full, "rb")
+            break
         except PermissionError:
-            time.sleep(min(3.0, 0.5 * (attempt + 1)))
-    return False
+            (control.sleep if control else time.sleep)(min(3.0, 0.5 * (attempt + 1)))
+    else:
+        return False
+    with src:
+        info = zipfile.ZipInfo.from_file(full, arcname)
+        info.compress_type = compress
+        with z.open(info, "w") as dest:
+            while chunk := src.read(1024 * 1024):
+                if control:
+                    control.checkpoint()
+                dest.write(chunk)
+    return True
 
 
-def zip_course(out: Path, layout: Layout, rep: Reporter) -> Path | None:
+ARCHIVE_STEP = "Создаю ZIP-архив курса…"
+
+
+def zip_course(out: Path, layout: Layout, rep: Reporter, control: Control | None = None) -> Path | None:
     src = layout.course_dir
     if not fexists(src):
         return None
@@ -3584,14 +3605,18 @@ def zip_course(out: Path, layout: Layout, rep: Reporter) -> Path | None:
                 for fn in sorted(files):
                     if fn.endswith(".tmp") or fn.startswith("~$"):   # недокачанное и временные файлы Word
                         continue
+                    if control:
+                        control.checkpoint()
                     full = os.path.join(root, fn)
                     rel = os.path.relpath(full, fsp(src)).replace(os.sep, "/")
                     ext = os.path.splitext(fn)[1].lower()
                     if _zip_add(z, full, f"{layout.course_rel.name}/{rel}",
-                                zipfile.ZIP_STORED if ext in STORED_EXT else zipfile.ZIP_DEFLATED):
+                                zipfile.ZIP_STORED if ext in STORED_EXT else zipfile.ZIP_DEFLATED, control):
                         count += 1
                     else:
                         skipped.append(rel)
+        if control:
+            control.checkpoint()
         freplace(tmp, zpath)
     except BaseException:
         funlink(tmp)
@@ -4004,6 +4029,7 @@ def auto_update(client: "MoodleClient", vault: "Vault", settings: dict, rep: Rep
         rep.log(text, "warn")
         return {"ok": False, "text": text, "aborted": "empty"}
     opts = auto_job_options(settings, out)
+    opts.skip_zip = not acfg["zip"]
     fmkdir(out)
     rep.log(f"Автообновление: курсов {len(selected)}, режим {opts.mode}, папка {out}")
     prepare_auto_update(out, [c.id for c in selected], opts.mode, rep)
@@ -4138,7 +4164,7 @@ def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
                 rep.log(f"Автообновление: запускаю ({why}).")
                 if acfg["notify_start"] and not args.no_notify:
                     notify(APP_NAME, "Автообновление началось.")
-                watch.record_attempt(DATA_DIR, time.time())
+                watch.record_attempt(DATA_DIR, time.time(), retry=watch.auto_retry(acfg, wstate["auto"]))
                 try:
                     if not (args.no_geo_check or settings.get("no_geo_check") or args.ignore_geo):
                         ip, cc, _svc = check_ip_country(bool(settings.get("use_system_proxy") or args.use_proxy))
@@ -4148,7 +4174,9 @@ def cli_watch(args, settings: dict, vault: "Vault", rep: Reporter) -> int:
                     cli_login(client, vault, settings, args, False, rep)
                     client.no_wait = False
                     r = auto_update(client, vault, settings, rep, control, toast_on=not args.no_notify)
-                    watch.record_result(DATA_DIR, r["ok"], r["text"], time.time())
+                    complete = r["ok"] and not r.get("failures")
+                    watch.record_result(DATA_DIR, complete, r["text"], time.time(),
+                                        pending_sections=[] if r.get("aborted") == "stopped" else None)
                 except (LoginError, MoodleError, RetriesExhausted, NetworkDown) as e:
                     msg = f"Автообновление не вышло: {describe_error(e)}"
                     rep.log(msg, "error")
@@ -4524,9 +4552,14 @@ def run_job(client: MoodleClient, courses: list[Course], opts: JobOptions, rep: 
                     raise
                 except Exception as e:
                     rep.log(f"Что нового: курс не проверен ({describe_error(e)}). Скачанное в порядке.", "warn")
-            if proc.cr.zip if proc.cr.zip is not None else opts.zip:
+            make_zip = proc.cr.zip if proc.cr.zip is not None else opts.zip
+            if make_zip and not opts.skip_zip:
                 try:
-                    zip_course(out, layout, rep)
+                    rep.file_start(ARCHIVE_STEP, None)
+                    try:
+                        zip_course(out, layout, rep, control)
+                    finally:
+                        rep.file_end("archive")
                 except OSError as e:
                     rep.log(f"Не удалось создать архив: {e}. Скачанные файлы в порядке — архив можно пересобрать "
                             f"следующим запуском.", "error")
