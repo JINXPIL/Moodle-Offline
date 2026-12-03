@@ -77,6 +77,26 @@ public final class Bridge {
         }
     }
 
+    public static String updatePath() {
+        return new File(app.getCacheDir(), "updates/MoodleOffline.apk").getAbsolutePath();
+    }
+
+    public static String installUpdate() {
+        Context c = app;
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + c.getPackageName()));
+                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(settings);
+                return "permission";
+            }
+            return openFile(updatePath()) ? "installer" : "";
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     /** Номер страницы, число страниц и PNG. Рендерим по одной странице в потоке локального сервера. */
     public static synchronized String renderPdfPage(String path, int requested) {
         return renderPdf(path, requested, 2000);
@@ -201,6 +221,7 @@ public final class Bridge {
     }
 
     static String mimeOf(String name) {
+        if (name.endsWith(".apk")) return "application/vnd.android.package-archive";
         int dot = name.lastIndexOf('.');
         if (dot >= 0) {
             String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase());

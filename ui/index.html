@@ -5955,7 +5955,7 @@ function renderUpd(u){
   const box = $("#updNew"); box.classList.toggle("hidden", !u.newer);
   if (!u.newer) { box.innerHTML = ""; return; }
   box.innerHTML = `<b>Версия ${esc(lt.version)}</b>${lt.published ? " · " + esc(lt.published) : ""}${lt.size ? " · " + hsize(lt.size) : ""}`
-    + `<div class="hint">${esc(u.how)}</div>`
+    + `<div class="hint">${esc(u.kind === "apk" && !u.can_install ? "Скачайте APK и откройте его из загрузок браузера, чтобы подтвердить обновление в Android." : u.how)}</div>`
     + updInstallHtml(u)
     + (lt.notes ? `<details><summary>Что изменилось</summary><pre class="updnotes">${esc(lt.notes)}</pre></details>` : "")
     + `<div class="acts">${u.can_install ? "" : (lt.asset_url ? `<button class="btn primary" data-url="${esc(lt.asset_url)}">Скачать ${esc(lt.asset_name)}</button>` : "")}`
@@ -5968,16 +5968,18 @@ function renderUpd(u){
   clearTimeout(updPoll);
   if (u.install && u.install.state === "downloading") updPoll = setTimeout(loadUpd, 700);     // пока качается — показываем ход
 }
-/* «Обновить сейчас» (собранная программа Windows и Linux; macOS — вручную): скачать → проверить → перезапустить */
+/* Обновление из приложения: скачать, проверить и запустить установку. */
 function updInstallHtml(u){
   if (!u.can_install) return "";
   const i = u.install || {state: "idle"};
+  const apk = u.kind === "apk";
+  if (i.state === "applying") return '<div class="acts"><button class="btn primary" disabled>Запускаю обновление…</button></div>';
   if (i.state === "downloading") {
     const pct = i.total ? Math.min(100, Math.round(i.done * 100 / i.total)) : 0;
     return `<div class="acts"><button class="btn primary" disabled>Скачиваю… ${pct}%</button></div><div class="bar"><i style="width:${pct}%"></i></div>`
-      + `<div class="hint">${hsize(i.done)}${i.total ? " из " + hsize(i.total) : ""}. Можно пользоваться программой — после загрузки появится кнопка перезапуска.</div>`;
+      + `<div class="hint">${hsize(i.done)}${i.total ? " из " + hsize(i.total) : ""}. После проверки появится кнопка «${apk ? "Установить обновление" : "Перезапустить и обновить"}».</div>`;
   }
-  if (i.state === "ready") return `<div class="hint">Новая версия скачана и проверена (контрольная сумма совпала).</div><div class="acts"><button class="btn primary" id="updRestart">Перезапустить и обновить</button></div>`;
+  if (i.state === "ready") return `<div class="hint">Новая версия скачана и проверена (контрольная сумма совпала).</div><div class="acts"><button class="btn primary" id="updRestart">${apk ? "Установить обновление" : "Перезапустить и обновить"}</button></div><div class="hint" id="updInstallHint" role="status"></div>`;
   return (i.state === "error" ? `<div class="hint" style="color:var(--bad)">Не получилось: ${esc(i.error)}</div>` : "")
     + `<div class="acts"><button class="btn primary" id="updInstall">Обновить сейчас</button></div>`;
 }
@@ -5987,8 +5989,26 @@ async function updInstall(){
   loadUpd();
 }
 async function updRestart(){
-  if (!confirm("Программа закроется и сразу откроется новая версия. Идущая сейчас загрузка остановится и продолжится после запуска (нажмите «Скачать» ещё раз). Продолжить?")) return;
-  const r = await api("/api/update/restart", {});
+  const apk = UPD.kind === "apk";
+  if (!apk && !confirm("Программа закроется и сразу откроется новая версия. Идущая сейчас загрузка остановится и продолжится после запуска (нажмите «Скачать» ещё раз). Продолжить?")) return;
+  const button = $("#updRestart");
+  if (button) button.disabled = true;
+  let r;
+  try {
+    r = await api("/api/update/restart", {});
+  } catch (e) {
+    toast("Не удалось связаться с программой. Попробуйте ещё раз.", "bad");
+    return;
+  } finally {
+    if (button) button.disabled = false;
+  }
+  if (r.ok && apk) {
+    const hint = $("#updInstallHint");
+    if (hint) hint.textContent = r.android_install === "permission"
+      ? "Если Android разрешает установку из этого источника, включите её для Moodle Offline. Вернитесь сюда и снова нажмите «Установить обновление»."
+      : "Подтвердите обновление в системном установщике Android.";
+    return;
+  }
   if (r.ok) { toast("Перезапускаюсь… откроется новое окно, а это закроется само", "ok"); $("#updNew").innerHTML = "<b>Перезапуск…</b><div class=\"hint\">Откроется новое окно программы, а это закроется само.</div>"; }
   else { toast(r.error || "Не получилось обновить", "bad"); loadUpd(); }
 }

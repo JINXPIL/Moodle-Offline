@@ -2,6 +2,7 @@
 import sys, os, hashlib, threading, time, subprocess, tempfile, shutil, stat
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 import _root
 import updater as u
 
@@ -95,19 +96,61 @@ try:
 except u.UpdateError as ex: r = str(ex)
 check("нет sha_url — отказ", r is not None)
 
+# Windows: запущенный EXE переместили, а проверенная загрузка осталась рядом.
+lost = d / "Моя программа (1).exe"
+staged = Path(u.new_path(lost))
+backup = Path(u.old_path(lost))
+staged.write_bytes(GOOD)
+backup.write_bytes(b"old")
+with patch.object(u.os, "name", "nt"):
+    u.swap_exe(lost, staged)
+check("Windows: отсутствующий EXE восстановлен, резервная копия цела",
+      lost.read_bytes() == GOOD and backup.read_bytes() == b"old" and not staged.exists())
+
+# Запоздалая уборка не удаляет загрузку, начатую после старта программы.
+cleanup_pause = threading.Event()
+resume_cleanup = threading.Event()
+remove = os.remove
+
+def busy_backup(path):
+    if str(path) == str(backup) and not resume_cleanup.is_set():
+        raise PermissionError("backup in use")
+    remove(path)
+
+def wait_for_download(_):
+    cleanup_pause.set()
+    resume_cleanup.wait(5)
+
+with patch.object(u.os, "remove", side_effect=busy_backup):
+    th = u.cleanup_later(lost, sleep=wait_for_download)
+    check("уборка повторяет попытку удаления старой копии", cleanup_pause.wait(5))
+    staged.write_bytes(GOOD)
+    resume_cleanup.set()
+    th.join(5)
+check("фоновая уборка не трогает новую загрузку",
+      not th.is_alive() and not backup.exists() and staged.read_bytes() == GOOD)
+
 # ── подмена работающего файла ──
 exe = d / "prog"; new = d / "prog.new"
-exe.write_text("#!/bin/sh\necho OLD > %s/ran.txt\nexec sleep 30\n" % d); exe.chmod(0o755)
-new.write_text("#!/bin/sh\necho NEW > %s/ran.txt\n" % d); new.chmod(0o755)
-proc = subprocess.Popen([str(exe)]); time.sleep(0.5)       # «старая» копия запущена и держит файл
-check("до подмены работает старая", (d / "ran.txt").read_text().strip() == "OLD")
-u.swap_exe(exe, new)
-check("после подмены на месте новый файл, прежний — .old", "NEW" in exe.read_text() and "OLD" in Path(u.old_path(exe)).read_text() and not new.exists())
-u.launch(exe); time.sleep(0.8)
-check("launch запускает новый файл", (d / "ran.txt").read_text().strip() == "NEW")
-proc.kill(); proc.wait()
-u.cleanup(exe)
-check("cleanup убирает .old", not Path(u.old_path(exe)).exists() and exe.exists())
+if os.name == "nt":
+    exe.write_bytes(b"OLD")
+    new.write_bytes(b"NEW")
+    u.swap_exe(exe, new)
+    check("Windows: замена существующего файла сохраняет предыдущее содержимое",
+          exe.read_bytes() == b"NEW" and Path(u.old_path(exe)).read_bytes() == b"OLD" and not new.exists())
+else:
+    exe = d / "prog"; new = d / "prog.new"
+    exe.write_text("#!/bin/sh\necho OLD > %s/ran.txt\nexec sleep 30\n" % d); exe.chmod(0o755)
+    new.write_text("#!/bin/sh\necho NEW > %s/ran.txt\n" % d); new.chmod(0o755)
+    proc = subprocess.Popen([str(exe)]); time.sleep(0.5)       # «старая» копия запущена и держит файл
+    check("до подмены работает старая", (d / "ran.txt").read_text().strip() == "OLD")
+    u.swap_exe(exe, new)
+    check("после подмены на месте новый файл, прежний — .old", "NEW" in exe.read_text() and "OLD" in Path(u.old_path(exe)).read_text() and not new.exists())
+    u.launch(exe); time.sleep(0.8)
+    check("launch запускает новый файл", (d / "ran.txt").read_text().strip() == "NEW")
+    proc.kill(); proc.wait()
+    u.cleanup(exe)
+    check("cleanup убирает .old", not Path(u.old_path(exe)).exists() and exe.exists())
 # откат
 exe2 = d / "p2"; exe2.write_text("A"); 
 try:

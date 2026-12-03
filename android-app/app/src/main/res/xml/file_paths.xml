@@ -2,6 +2,7 @@
 <!-- Какие файлы можно отдать другому приложению (просмотрщику PDF и т. п.): кэш открытия и папка материалов. Провайдер не экспортируется. -->
 <paths>
     <cache-path name="open" path="open/" />
+    <cache-path name="updates" path="updates/" />
     <files-path name="files" path="." />
     <external-files-path name="ext_files" path="." />
     <external-path name="shared" path="." />
