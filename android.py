@@ -77,6 +77,16 @@ def open_file(path) -> bool:
     return _run(["termux-open", str(path)])
 
 
+def update_path() -> str:
+    """Путь к APK обновления во внутреннем кэше приложения."""
+    return str(_call("updatePath", default="") or "")
+
+
+def install_update() -> str:
+    """Открыть системный установщик или настройки разрешения Android."""
+    return str(_call("installUpdate", default="") or "")
+
+
 def render_pdf_page(path: Path, number: int, *, thumbnail=False) -> tuple[bytes, int, int]:
     """PNG страницы из системного Android PdfRenderer, без внешней читалки."""
     method = "renderPdfThumbnail" if thumbnail else "renderPdfPage"

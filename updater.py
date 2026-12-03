@@ -6,7 +6,7 @@
 Собранная программа Windows (.exe) и Linux (один файл) может обновить себя сама, но только по нажатию кнопки «Обновить сейчас»:
 скачивает свежий файл с github.com/JINXPIL/Moodle-Offline, сверяет контрольную сумму SHA-256 из того же релиза, проверяет, что это
 программа (MZ / ELF), подменяет им себя и перезапускается.
-В остальных случаях (macOS — приложение-папка, apk, Termux, исходники) даёт ссылку на файл, а скачать и поставить — вам.
+Сборка Android скачивает и проверяет APK, затем открывает системный установщик по кнопке. macOS, Termux и исходники обновляются вручную.
 Ссылки берутся только с github.com/JINXPIL/Moodle-Offline — любые другие из ответа выбрасываются.
 """
 from __future__ import annotations
@@ -30,8 +30,9 @@ DEFAULT_EVERY = 24
 RETRY_AFTER = 3600                          # не вышло (нет сети) — повторить через час, а не ждать сутки
 ASSETS = {"exe": "MoodleOffline.exe", "apk": "MoodleOffline.apk"}      # Linux и macOS — по архитектуре, см. asset_for
 CAN_SWAP = ("exe", "linux")      # эти сборки программа заменяет сама; macOS — приложение-папка, его меняют вручную
-MAGIC = {"exe": b"MZ", "linux": b"\x7fELF"}       # с чего начинается настоящая программа (чтобы не поставить чужой файл)
+MAGIC = {"exe": b"MZ", "linux": b"\x7fELF", "apk": b"PK\x03\x04"}       # с чего начинается настоящая программа (чтобы не поставить чужой файл)
 DL_HOSTS = ("github.com", "githubusercontent.com")   # куда может вести перенаправление при скачивании файла релиза
+SWAP_LOCK = threading.Lock()
 MAX_DL = 300 * 1024 * 1024                          # файл больше — это не наша программа
 
 
@@ -88,10 +89,10 @@ def asset_for(k: str, machine: str | None = None) -> str:
 def how_to(k: str, has_asset: bool = True) -> str:
     """Короткая подсказка, как обновиться именно здесь."""
     if k == "apk":
-        return ("Нажмите «Скачать» — телефон скачает MoodleOffline.apk. Откройте скачанный файл и согласитесь на обновление: "
-                "оно встанет поверх, вход, настройки и материалы останутся.")
+        return ("Нажмите «Обновить сейчас», чтобы скачать и проверить APK. Затем нажмите «Установить обновление» "
+                "и подтвердите его в Android. При ручном скачивании откройте APK из загрузок браузера.")
     if k == "exe":
-        return ("Нажмите «Обновить сейчас»: программа сама скачает новую версию, проверит файл и перезапустится. "
+        return ("Нажмите «Обновить сейчас», чтобы скачать и проверить новую версию. Затем нажмите «Перезапустить и обновить». "
                 "Вход, настройки и данные лежат в папке пользователя и сохранятся. "
                 "Если делаете вручную («Скачать файл»): запускайте именно новый файл (в имени может быть «(1)»), "
                 "старую копию программы закрывать не обязательно — новая сама попросит её закрыться.")
@@ -384,13 +385,13 @@ def download_verified(url: str, dest, expected_sha: str, size_hint: int = 0, pro
 def swap_exe(exe, new) -> None:
     """Подменить работающую программу новым файлом. Windows не даёт перезаписать запущенный .exe, но даёт его переименовать:
     прежний уходит в «….exe.old», новый встаёт на его место. Не вышло — всё возвращается как было."""
-    exe, new = str(exe), str(new)
+    with SWAP_LOCK:
+        _swap_exe(str(exe), str(new))
+
+
+def _swap_exe(exe: str, new: str) -> None:
     old = old_path(exe)
-    try:
-        if os.path.exists(old):
-            os.remove(old)
-    except OSError:
-        raise UpdateError("рядом с программой остался занятый файл .old — закройте все копии программы и повторите") from None
+
     if os.name != "nt":                    # скачанный файл не исполняемый: без этого новая копия не запустится
         try:
             os.chmod(new, 0o755)
@@ -398,6 +399,14 @@ def swap_exe(exe, new) -> None:
             raise UpdateError(f"не удалось дать новому файлу право на запуск: {e.strerror or e}") from None
     try:
         os.replace(exe, old)
+    except FileNotFoundError:
+        if os.name == "nt" and not os.path.exists(exe):
+            try:
+                os.rename(new, exe)
+            except OSError as e:
+                raise UpdateError(f"не удалось восстановить программу по прежнему адресу: {e.strerror or e}") from None
+            return
+        raise UpdateError("файл программы исчез во время обновления — скачайте новую версию вручную") from None
     except OSError as e:
         raise UpdateError(f"не удалось переименовать программу: {e.strerror or e}") from None
     try:
@@ -441,7 +450,10 @@ def cleanup(exe) -> bool:
     """Убрать остатки обновления рядом с программой (прежняя копия, недокачанное). Занятое пока не трогаем.
     → True, если ничего не осталось."""
     left = False
-    for p in (old_path(exe), new_path(exe), part_path(exe), str(exe) + ".new.part"):
+    paths = [new_path(exe), part_path(exe), str(exe) + ".new.part"]
+    if os.path.isfile(exe):
+        paths.append(old_path(exe))
+    for p in paths:
         try:
             if os.path.exists(p):
                 os.remove(p)
@@ -451,17 +463,29 @@ def cleanup(exe) -> bool:
 
 
 def cleanup_later(exe, tries: int = 40, pause: float = 2.0, sleep=time.sleep):
-    """То же в фоне с повторами. Сразу после обновления прежняя копия ещё несколько секунд завершается, и Windows не отдаёт
-    её файл «….exe.old» — одной попытки при запуске мало, файл оставался рядом с программой до следующего запуска.
-    Пробуем каждые `pause` секунд, пока не уберём (по умолчанию до ~80 с). → поток (для тестов)."""
+    """Убрать остатки запуска и при необходимости повторить удаление только прежней копии.
+    Скачанные после запуска .new и .part фоновый поток не трогает. → поток (для тестов)."""
+    cleanup(exe)                         # .new и .part убираем только до запуска сервера
+    old = old_path(exe)
+    try:
+        previous = os.stat(old)
+    except OSError:
+        previous = None
+
     def run():
+        if previous is None:
+            return
         for _ in range(tries):
             try:
-                if cleanup(exe):
+                with SWAP_LOCK:
+                    if not os.path.isfile(exe) or not os.path.samestat(previous, os.stat(old)):
+                        return
+                    os.remove(old)
                     return
-            except Exception:                  # noqa: BLE001 — уборка не должна ничего ронять
+            except FileNotFoundError:
                 return
-            sleep(pause)
+            except OSError:
+                sleep(pause)
     th = threading.Thread(target=run, daemon=True, name="update-cleanup")
     th.start()
     return th

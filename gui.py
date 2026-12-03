@@ -373,7 +373,7 @@ class App:
         self.el_gen = 0                # растёт при каждой «Отмене»: действия, ждавшие очереди, не запускаются
         self.el_busy = False
         self.upd_lock = threading.Lock()      # одна проверка обновлений за раз
-        self.upd_install = {"state": "idle", "done": 0, "total": 0, "error": "", "version": ""}   # установка новой версии (только .exe)
+        self.upd_install = {"state": "idle", "done": 0, "total": 0, "error": "", "version": ""}   # состояние установки обновления
         self.offline = {"reason": "", "since": "", "cached": ""}   # офлайн-режим: работаем с сохранённым
         self.relogin_tried = 0.0
         self.tracker = watch.Tracker()          # упал / ожил: по ряду проверок
@@ -1390,30 +1390,39 @@ class App:
     def update_status(self) -> dict:
         st = updater.status(self._upd_cfg(), mo.VERSION, self._upd_kind())
         lt = st.get("latest") or {}
-        # «Обновить сейчас» есть только у собранной программы Windows и Linux, когда в релизе есть и файл, и контрольная сумма,
-        # и рядом можно писать. macOS — приложение-папка: его ставят вручную
-        can = bool(st["kind"] in updater.CAN_SWAP and st["newer"] and lt.get("asset_url") and lt.get("sha_url") and updater.can_write_next_to(self._exe_path()))
+        can = False
+        if st["newer"] and lt.get("asset_url") and lt.get("sha_url"):
+            if st["kind"] == "apk":
+                can = bool(android.update_path())
+            elif st["kind"] in updater.CAN_SWAP:
+                exe = self._exe_path()
+                can = updater.can_write_next_to(exe)
         with self.lock:
             inst = dict(self.upd_install)
         return {"ok": True, **st, "can_install": can, "install": inst}
 
     def update_install_start(self) -> dict:
-        """Скачать новую версию в фоне (рядом с программой), проверить контрольную сумму. Подмена и перезапуск — отдельной кнопкой."""
+        """Скачать и проверить обновление. Установка запускается отдельной кнопкой."""
         st = self.update_status()
         if not st["can_install"]:
-            return {"ok": False, "error": "Из программы обновиться нельзя (не собранная программа для Windows или Linux, нет файла в релизе или папку программы нельзя менять) — скачайте файл вручную."}
+            return {"ok": False, "error": "Обновление из программы недоступно. Скачайте файл вручную на странице версии."}
         with self.lock:
-            if self.upd_install["state"] in ("downloading", "ready"):
-                return {"ok": True, **self.update_status_unlocked()}
+            if self.upd_install["state"] in ("downloading", "ready", "applying"):
+                return {"ok": True, "install": dict(self.upd_install)}
             self.upd_install = {"state": "downloading", "done": 0, "total": 0, "error": "", "version": st["latest"]["version"]}
         threading.Thread(target=self._update_install_job, args=(st["latest"],), daemon=True).start()
         return {"ok": True, **self.update_status()}
 
-    def update_status_unlocked(self) -> dict:
-        return {"install": dict(self.upd_install)}
+    def _update_file(self, kind: str) -> Path:
+        if kind == "apk":
+            path = android.update_path()
+            if not path:
+                raise updater.UpdateError("не удалось открыть кэш для обновления Android")
+            return Path(path)
+        return Path(updater.new_path(self._exe_path()))
 
     def _update_install_job(self, lt: dict) -> None:
-        exe = self._exe_path()
+        kind = self._upd_kind()
         proxy = bool(self.settings.get("use_system_proxy", True))
 
         def prog(done, total):
@@ -1421,13 +1430,16 @@ class App:
                 self.upd_install["done"], self.upd_install["total"] = done, total
 
         try:
+            dest = self._update_file(kind)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             sha = updater.fetch_expected_sha(lt.get("sha_url", ""), mo.VERSION, proxy)
-            updater.download_verified(lt["asset_url"], updater.new_path(exe), sha, int(lt.get("size") or 0), progress=prog,
+            updater.download_verified(lt["asset_url"], dest, sha, int(lt.get("size") or 0), progress=prog,
                                       stop=lambda: self.shutdown.is_set(), current=mo.VERSION, use_system_proxy=proxy,
-                                      magic=updater.MAGIC.get(self._upd_kind(), b"MZ"))
+                                      magic=updater.MAGIC[kind])
             with self.lock:
                 self.upd_install["state"] = "ready"
-            self.rep.log(f"Новая версия {lt['version']} скачана и проверена. Нажмите «Перезапустить и обновить».")
+            button = "Установить обновление" if kind == "apk" else "Перезапустить и обновить"
+            self.rep.log(f"Новая версия {lt['version']} скачана и проверена. Нажмите «{button}».")
         except updater.UpdateError as e:
             with self.lock:
                 self.upd_install = {"state": "error", "done": 0, "total": 0, "error": str(e), "version": lt.get("version", "")}
@@ -1438,25 +1450,33 @@ class App:
             self.rep.log(f"Обновление не скачалось: {type(e).__name__}: {e}", "warn")
 
     def update_restart(self) -> dict:
-        """Подменить программу скачанным файлом и запустить новую; эта копия закрывается (идущая загрузка останавливается и продолжится позже)."""
+        """Открыть установщик Android или заменить файл программы и запустить новую версию."""
         with self.lock:
-            ready = self.upd_install["state"] == "ready"
-        exe = self._exe_path()
-        if not ready or not os.path.exists(updater.new_path(exe)):
-            return {"ok": False, "error": "Новая версия ещё не скачана"}
+            if self.upd_install["state"] == "applying":
+                return {"ok": False, "error": "Обновление уже запускается"}
+            if self.upd_install["state"] != "ready":
+                return {"ok": False, "error": "Новая версия ещё не скачана"}
+            self.upd_install["state"] = "applying"
+
+        kind = self._upd_kind()
         try:
-            updater.swap_exe(exe, updater.new_path(exe))
-        except updater.UpdateError as e:
-            with self.lock:
-                self.upd_install = {"state": "error", "done": 0, "total": 0, "error": str(e), "version": ""}
-            return {"ok": False, "error": str(e)}
-        err = ""
-        try:
+            dest = self._update_file(kind)
+            if not dest.is_file():
+                raise updater.UpdateError("скачанный файл исчез. Нажмите «Обновить сейчас», чтобы скачать его снова.")
+            if kind == "apk":
+                result = android.install_update()
+                if not result:
+                    raise updater.UpdateError("не удалось открыть установщик Android. Можно скачать APK вручную.")
+                with self.lock:
+                    self.upd_install["state"] = "ready"
+                return {"ok": True, "android_install": result}
+            exe = self._exe_path()
+            updater.swap_exe(exe, dest)
             updater.launch(exe)
-        except updater.UpdateError as e:
-            err = str(e)
-        if err:                                   # файл уже новый, но сам не запустился: эту копию не закрываем, пусть человек решит
-            return {"ok": False, "error": err}
+        except (OSError, updater.UpdateError) as e:
+            with self.lock:
+                self.upd_install.update(state="error", error=str(e))
+            return {"ok": False, "error": str(e)}
         self.rep.log("Перезапускаюсь в новую версию…")
         self.closing = "update"                   # окно увидит это и дождётся, пока новая копия займёт место
         self.closing_why = "update"
@@ -2080,7 +2100,8 @@ class App:
         dirs = oldver.search_dirs(Path.home(), system, os.path.dirname(running) if running else None, shared)
         busy = []
         with self.lock:
-            installing = self.upd_install["state"] in ("downloading", "ready")
+            install_state = self.upd_install["state"]
+            installing = install_state in ("downloading", "applying") or (install_state == "ready" and not android.is_apk())
         if running and installing:        # пока идёт обновление, его временные файлы не трогаем
             busy = [updater.new_path(running), updater.part_path(running), running + ".new.part", updater.old_path(running)]
         with self.ov_lock:
@@ -3571,7 +3592,7 @@ def account_action(app, action, account):
         try:
             with app.lock:
                 if (app.job_state != "idle" or app.armed or app.requests_in_flight > 1
-                        or app.upd_install["state"] in ("downloading", "ready") or app.closing):
+                        or app.upd_install["state"] in ("downloading", "ready", "applying") or app.closing):
                     return {"ok": False, "error": "Дождитесь завершения текущей задачи или остановите её."}
                 return change_account(app, registry, ids, active, action, account)
         finally:
