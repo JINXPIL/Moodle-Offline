@@ -223,6 +223,9 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .dg-h .chev{flex:none;color:var(--faint);transition:transform .15s}.dg.open .dg-h .chev{transform:rotate(90deg)}
 .dg-dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none}
 .dg-dot.s-now{background:var(--accent);animation:dgp 1.3s ease-in-out infinite}.dg-dot.s-done{background:var(--ok)}.dg-dot.s-fail{background:var(--bad)}
+  .dg-legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 12px;color:var(--muted);font-size:.85em;border-bottom:1px solid var(--line)}
+  .dg-legend span{display:inline-flex;align-items:center;gap:5px}
+  .dg-legend .dg-dot{animation:none}
 @keyframes dgp{50%{opacity:.35}}
 .dg-n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:13.5px}
 .dg-m{font-size:12px;color:var(--muted);white-space:nowrap;flex:none}
@@ -2011,8 +2014,11 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     <div class="rsec" id="wtAutoSec"><h4>Автоматическая загрузка и синхронизация</h4>
       <label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Скачивать и обновлять автоматически<small>Скачивает курсы при первом запуске, затем докачивает новое и недостающее и обновляет выбранные разделы.</small></span><span class="sw-t"><input type="checkbox" id="wtAOn"><span></span></span></label>
       <div id="wtABody">
-      <div class="path" style="margin-top:10px"><select class="txt" id="wtAEvery" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">как часто обновлять</span></div>
-      <div class="path" style="margin-top:8px"><select class="txt" id="wtARetry" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">через сколько повторить, если не получилось (Moodle лежал, вход слетел)</span></div>
+      <label class="path" style="margin-top:10px"><select class="txt" id="wtAEvery" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">Как часто обновлять</span></label>
+      <label id="wtACustomRow" class="path hidden"><input type="number" class="txt" id="wtACustom" min="15" max="10080" step="1" style="max-width:8em"><span class="hint" style="margin:auto 0">Интервал в минутах (15–10 080)</span></label>
+      <label class="path" style="margin-top:8px"><select class="txt" id="wtARetries" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">Повторы для разделов с ошибкой за один цикл</span></label>
+      <label class="path" style="margin-top:8px"><select class="txt" id="wtARetry" style="width:auto;flex:none"></select><span class="hint" style="margin:auto 0">Пауза после неудачной попытки</span></label>
+      <label class="row"><span class="lbl">Создавать ZIP при автообновлении<small>Если в настройках курса или программы включено архивирование</small></span><span class="sw-t"><input type="checkbox" id="wtAZip"><span></span></span></label>
       <h4 style="margin-top:14px">Разделы</h4>
       <div class="modgrid" id="wtASections"></div>
       <p class="hint">«Что нового» пополняется по итогам синхронизации. Заметки хранятся на устройстве.</p>
@@ -3181,13 +3187,21 @@ function dgMeta(g){
   if (!parts.length) parts.push(g.state === "now" ? "смотрю курс…" : "без новых файлов");
   if (g.state === "now") parts.unshift("идёт сейчас");
   if (g.state === "stopped") parts.unshift("остановлено");
+  if (g.state === "done") parts.unshift(p.fail ? "с ошибками" : "готово");
+  if (g.state === "fail") parts.unshift("не завершено");
   return parts.join(" · ");
 }
 function renderDl(){
   const list = $("#dlist"), files = $("#downloadFiles"), top = list.scrollTop, gs = dlGroups();
   if (!gs.length) { files.innerHTML = '<div class="empty">Здесь появятся скачанные файлы.</div>'; return; }
   const open = g => DG[g.key] !== undefined ? DG[g.key] : g.state === "now";
-  files.innerHTML = `<div class="dgt"><span>Курсов: ${gs.length}</span><span style="flex:1"></span><button data-dgall="1">Развернуть все</button><button data-dgall="0">Свернуть все</button></div>` +
+  files.innerHTML = `<div class="dgt"><span>Курсов: ${gs.length}</span><span style="flex:1"></span><button data-dgall="1">Развернуть все</button><button data-dgall="0">Свернуть все</button></div>
+    <div class="dg-legend" aria-label="Статусы курсов">
+      <span><i class="dg-dot" aria-hidden="true"></i>Ожидание или остановка</span>
+      <span><i class="dg-dot s-now" aria-hidden="true"></i>Проверяется</span>
+      <span><i class="dg-dot s-done" aria-hidden="true"></i>Готово</span>
+      <span><i class="dg-dot s-fail" aria-hidden="true"></i>Есть ошибки</span>
+    </div>` +
     gs.map(g => { const o = open(g), dot = "s-" + (g.plan && g.plan.fail ? "fail" : g.state === "old" ? "done" : g.state);
       return `<div class="dg ${o ? "open" : ""}" data-k="${esc(g.key)}"><div class="dg-h"><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
         <span class="dg-dot ${dot}"></span><span class="dg-n" title="${esc(g.name)}">${esc(g.name)}</span><span class="dg-m">${esc(dgMeta(g))}</span></div>` +
@@ -3230,7 +3244,7 @@ function renderOverall(j){
   const el = j.started ? Math.max(0, Date.now() / 1000 - j.started) : 0, bits = [`курс ${o.ci} из ${o.cn}`];
   if (o.bytes) bits.push(hsize(o.bytes));
   if (j.state === "running" && j.file?.speed > 1) bits.push(`${hsize(j.file.speed)}/с`);
-  if (j.state === "running" && el >= 30 && o.pct >= 3) bits.push(`осталось ≈ ${dur(el * (100 - o.pct) / o.pct)}`);
+  if (j.state === "running" && !j.auto_section && !j.file?.archive && el >= 30 && o.pct >= 3) bits.push(`осталось ≈ ${dur(el * (100 - o.pct) / o.pct)}`);
   if (el) bits.push(`прошло ${dur(el)}`);
   $("#ovInf").textContent = bits.join(" · ");
 }
@@ -3668,12 +3682,15 @@ function renderDownloadQueue(j){
 let scheduleOutputSeen = null;
 function renderJob(j){
   const busy = j.state !== "idle";
-  const sch = busy && (j.kind === "schedule" || j.schedule_step) ? (j.schedule_step || {}) : null;
+  const sch = busy && (j.kind === "schedule" || (j.auto_section === "Расписание" && j.schedule_step)) ? (j.schedule_step || {}) : null;
+  const autoStep = busy && j.auto_section && j.auto_section !== "Курсы" ? j.auto_section : "";
   const elapsed = sch && j.started ? "Прошло " + dur(Math.max(0, Date.now() / 1000 - j.started)) : "";
   let [txt, cls] = STATE_TXT[j.state] || [j.state, ""];
   if (j.state === "idle" && j.armed) [txt, cls] = ["Жду, когда сервер поднимется", "wait"];
   else if (j.state === "idle" && j.result) [txt, cls] = j.result.aborted === "stopped" ? ["Остановлено", "pause"]
-    : j.result.ok ? ["Готово", "done"] : ["Прервано", "down"];
+    : j.result.partial ? ["Обновлено частично", "wait"]
+    : j.result.ok ? ["Готово", "done"]
+    : j.result.kind === "auto_sections" ? ["Не обновлено", "down"] : ["Прервано", "down"];
   $("#jobState").textContent = j.state === "running" && sch ? "Обновляю расписание"
     : j.state === "running" && j.auto_section ? "Автообновление · " + j.auto_section : txt;
   $("#jobState").className = "state " + cls;
@@ -3685,13 +3702,13 @@ function renderJob(j){
   $(".dock .now").classList.toggle("idle", !busy && !j.armed);
   $(".dock .now").classList.toggle("waiting", !busy && !!j.armed);
   const stopping = j.state === "stopping";
-  $("#pauseBtn").disabled = !busy || stopping; $("#skipBtn").disabled = !j.file || stopping;
+  $("#pauseBtn").disabled = !busy || stopping; $("#skipBtn").disabled = !j.file || !busy || stopping || j.file.archive;
   $("#stopBtn").disabled = stopping || (!busy && !j.armed);
   $("#pauseBtn span").textContent = j.state === "paused" ? "Продолжить" : "Пауза";
-  $("#nowCourseLabel").textContent = sch ? "Задача" : "Курс";
+  $("#nowCourseLabel").textContent = sch || autoStep ? "Задача" : "Курс";
   $("#nowItemLabel").textContent = sch ? "Этап" : "Элемент";
   $("#nowFileLabel").textContent = sch ? "Сейчас" : "Файл";
-  $("#nowCourse").textContent = sch ? "Расписание" : j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—";
+  $("#nowCourse").textContent = sch ? "Расписание" : autoStep || (j.course ? `${j.course.name} (${j.course.i}/${j.course.n})` : "—");
   $("#nowItem").textContent = sch ? (sch.step || "Подготовка расписания") : j.item ? `${j.item.kind} · ${j.item.name} (${j.item.i}/${j.item.n})` : "—";
   const f = j.file, bar = $("#nowBar");
   if (stopping) {
@@ -3704,7 +3721,7 @@ function renderJob(j){
     $("#nowSpeed").textContent = f.speed > 1 ? `${hsize(f.speed)}/с` + (f.eta != null ? ` · осталось ${dur(f.eta)}` : "") : "";
   } else {
     $("#nowFile").textContent = sch ? (j.state === "waiting_network" ? "Жду ответа источника" : sch.detail || "Подключаю источники")
-      : busy ? (j.state === "waiting_network" ? "сервер недоступен, проверяю каждые 30–60 с" : j.item ? "Проверяю материал и его вложения…" : "открываю страницы курса…") : "—";
+      : busy ? (j.state === "waiting_network" ? "Жду ответа сервера" : autoStep ? "Обновляю данные раздела…" : j.item ? "Проверяю материал и его вложения…" : "Открываю страницы курса…") : "—";
     bar.classList.toggle("indet", busy && j.state === "running"); $("#nowBar i").style.width = busy ? "" : "0"; $("#nowBytes").textContent = ""; $("#nowSpeed").textContent = "";
   }
   if (elapsed) $("#nowSpeed").textContent += ($("#nowSpeed").textContent ? " · " : "") + elapsed;
@@ -3728,12 +3745,12 @@ function renderJob(j){
   } else DL = j.downloads;
   PLAN = j.plan || [];
   renderOverall(j); renderDlBtn(j);
-  const sig = (DL.length ? DL[0].id : 0) + "|" + DL.length + "|" + PLAN.map(p => p.state[0] + p.new + "." + p.skip + "." + p.fail).join(",");
+  const sig = (DL.length ? DL[0].id : 0) + "|" + DL.length + "|" + j.run_dseq + "|" + PLAN.map(p => p.state[0] + p.new + "." + p.skip + "." + p.fail).join(",");
   if (sig !== dlSig) {
     dlSig = sig;
     renderDl();
-    const bad = DL.filter(d => d.status === "fail");
-    $("#elist").innerHTML = bad.length ? bad.map(d => dlRow(d)).join("") : '<div class="empty">Ошибок нет.</div>';
+    const bad = DL.filter(d => d.status === "fail" && d.id > (j.run_dseq ?? -1));
+    $("#elist").innerHTML = bad.length ? bad.map(d => dlRow(d)).join("") : '<div class="empty">В этом запуске ошибок загрузки нет. Ошибки разделов видны в журнале.</div>';
     $$('.tab[data-tab="errors"]')[0].textContent = bad.length ? `Ошибки (${bad.length})` : "Ошибки";
   }
   if (j.lines.length) {
@@ -3748,7 +3765,8 @@ function renderJob(j){
     fin = lastJob !== "idle" || (lastRk !== null && rk !== "" && rk !== lastRk);
     lastRk = rk;
   }
-  if (fin) { if (j.result) toast(j.result.text, j.result.ok ? "ok" : "bad"); loadCourses();
+  if (fin) { if (j.result && j.result.aborted !== "stopped") toast(j.result.text, j.result.ok ? "ok" : j.result.partial ? "warn" : "bad"); loadCourses();
+    if (j.result?.kind === "auto_sections") loadWatchInfo();
     if (view === "schedule") loadSchedule(); if (CV) openCourse(CV.c.id);
     if (j.result?.kind === "auto_sections" && view === "electives") loadElectives();
     if (j.result?.kind === "auto_sections" && view === "grades") loadGrades();
@@ -5082,8 +5100,18 @@ async function openWatch(){
   $("#wtAOn").checked = a.enabled;
   $("#wtANotify").checked = a.notify_start;
   $("#wtASections").innerHTML = Object.entries(WT.sections || {}).map(([key, title]) => `<label><span class="sw-t"><input type="checkbox" value="${esc(key)}" ${a.sections.includes(key) ? "checked" : ""}><span></span></span><span>${esc(title)}</span></label>`).join("");
-  wtOpts($("#wtAEvery"), WT.every, a.every, n => n === 1440 ? "Каждый день" : "раз в " + WMIN(n));
-  wtOpts($("#wtARetry"), [5, 10, 15, 30, 60, 120, 360], a.retry, n => "через " + WMIN(n));
+  const every = $("#wtAEvery"), custom = $("#wtACustom");
+  wtOpts(every, WT.every, WT.every.includes(a.every) ? a.every : 0, n => n === 0 ? "Свой интервал" : n === 1440 ? "Каждый день" : "раз в " + WMIN(n));
+  if (!every.querySelector('[value="0"]')) every.add(new Option("Свой интервал", "0"));
+  every.onchange = () => $("#wtACustomRow").classList.toggle("hidden", every.value !== "0");
+  custom.value = a.every;
+  every.onchange();
+  wtOpts($("#wtARetries"), [0, 1, 2, 3, 4, 5], a.retry_limit ?? 1, n => n ? String(n) : "Без повторов");
+  wtOpts($("#wtARetry"), [5, 10, 15, 30, 60, 120, 360, 720, 1440], a.retry, n => "через " + WMIN(n));
+  const retries = $("#wtARetries");
+  retries.onchange = () => { $("#wtARetry").disabled = +retries.value === 0; };
+  retries.onchange();
+  $("#wtAZip").checked = a.zip !== false;
   $("#wtAScope").innerHTML = Object.entries(WT.scopes).map(([k, v]) => `<label><span class="sw-t"><input type="radio" name="wtScope" value="${k}" ${a.scope === k ? "checked" : ""}><span></span></span><span>${esc(v)}<small class="hint" style="margin:0"> ${{all: "все не скрытые курсы", selected: "отметьте ниже", existing: "курсы, из которых уже что-то скачано"}[k] || ""}</small></span></label>`).join("");
   const list = courses.filter(x => !x.hidden), known = new Set(list.map(x => x.id));
   $("#wtACourses").innerHTML = (list.length ? list : []).map(x => `<label><span class="sw-t"><input type="checkbox" data-wc="${x.id}" ${a.courses.includes(x.id) ? "checked" : ""}><span></span></span><span>${esc(x.fullname)}${x.past ? ' <small class="hint" style="margin:0">прошлый</small>' : ""}</span></label>`).join("")
@@ -5118,13 +5146,20 @@ function wtCollect(){
   const sc = ($("#wtAScope input:checked") || {}).value || "all";
   return {check: {enabled: $("#wtCOn").checked, interval: +$("#wtCInt").value, window: wtWinRead("wtC"), notify_down: $("#wtCDown").checked,
                   notify_up: $("#wtCUp").checked, down_after: +$("#wtCAfter").value},
-          auto: {enabled: $("#wtAOn").checked, every: +$("#wtAEvery").value, retry: +$("#wtARetry").value, scope: sc,
+          auto: {enabled: $("#wtAOn").checked, every: +$("#wtAEvery").value || +$("#wtACustom").value, retry: +$("#wtARetry").value, retry_limit: +$("#wtARetries").value,
+                 zip: $("#wtAZip").checked, scope: sc,
                  sections: $$("#wtASections input:checked").map(i => i.value), notify_start: $("#wtANotify").checked,
                  courses: $$("#wtACourses [data-wc]").filter(i => i.checked).map(i => +i.dataset.wc), include_past: $("#wtAPast").checked,
                  include_hidden: $("#wtAHidden").checked, window: wtWinRead("wtA")}};
 }
 async function wtSave(quiet){
   const cfg = wtCollect();
+  const custom = $("#wtACustom");
+  if (cfg.auto.enabled && $("#wtAEvery").value === "0" && (!custom.value || !custom.checkValidity())) {
+    $("#wtMsg").textContent = "Введите интервал от 15 до 10 080 минут.";
+    custom.focus();
+    return false;
+  }
   if (cfg.auto.enabled && !cfg.auto.sections.length) { $("#wtMsg").textContent = "Выберите хотя бы один раздел."; return false; }
   if (cfg.auto.enabled && cfg.auto.sections.includes("courses") && cfg.auto.scope === "selected" && !cfg.auto.courses.length) { $("#wtMsg").textContent = "Выберите хотя бы один курс или другой вариант загрузки."; return false; }
   const r = await api("/api/watch/settings", {cfg});

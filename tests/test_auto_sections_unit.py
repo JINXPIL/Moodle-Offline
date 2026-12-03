@@ -45,6 +45,7 @@ class AutoSectionsTest(unittest.TestCase):
             self.assertEqual(second["pending_sections"], [])
             self.assertTrue(self.app.last_result["ok"])
         self.assertEqual(self.notify.call_count, 2)
+        self.assertEqual(second["retries_used"], 1)
 
     def test_refreshes_course_list_and_syncs_all_selected(self):
         self.app.settings["watch"]["auto"]["sections"] = ["courses"]
@@ -60,6 +61,21 @@ class AutoSectionsTest(unittest.TestCase):
         self.assertFalse(download.call_args.args[2].calendar_on)
         self.notify.assert_not_called()
 
+    def test_404_for_attendance_illustration_is_not_a_failed_material(self):
+        processor = gui.mo.Processor.__new__(gui.mo.Processor)
+        processor.rep = self.app.rep
+        processor.fail = unittest.mock.Mock()
+        response = gui.mo.requests.Response()
+        response.status_code = 404
+        error = gui.mo.requests.HTTPError(response=response)
+        item = SimpleNamespace(modtype="attendance")
+        url = "https://moodle.test/pluginfile.php/123/mod_attendance/intro/undraw_date_picker_gorr.png"
+        with patch.object(processor, "fetch", side_effect=error):
+            self.assertIsNone(processor._fetch_soft(None, item, url, None, "обложка"))
+            processor.fail.assert_not_called()
+            self.assertIsNone(processor._fetch_soft(None, item, url.replace(".png", ".pdf"), None, "материал"))
+            processor.fail.assert_called_once()
+
     def test_stopping_skips_remaining_sections(self):
         def stop(_key, _cfg):
             self.app.stop_downloads()
@@ -71,6 +87,7 @@ class AutoSectionsTest(unittest.TestCase):
         self.assertEqual(self.app.last_result["aborted"], "stopped")
         self.assertEqual(st["pending_sections"], [])
         self.assertFalse(st["running"])
+        self.assertFalse(gui.watch.auto_retry(gui.watch.normalize(self.app.settings["watch"])["auto"], st))
         self.assertLessEqual(self.app.job_started, self.app.job_finished)
         finished = self.app.job_finished
         self.app.stop_downloads()

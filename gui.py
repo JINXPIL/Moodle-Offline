@@ -162,6 +162,7 @@ class GuiReporter(mo.Reporter):
         self.schedule_step = None
         self.course_info = None
         self.item_info = None
+        self.run_dseq = self.dseq
         self.counts = {"new": 0, "skipped": 0, "failed": 0, "bytes": 0}
         self.tot_bytes = 0                       # сколько байт скачано в этом запуске (для общей скорости)
         self.samples = deque(maxlen=200)         # (время, tot_bytes) — раз в полсекунды
@@ -236,6 +237,12 @@ class GuiReporter(mo.Reporter):
         if waited_seconds > 60:
             mo.notify(mo.APP_NAME, "Moodle снова доступен! Продолжаю загрузку.")
 
+    def finish_courses(self, aborted):
+        for p in self.plan_courses:
+            if p["state"] == "now":
+                p["state"] = "stopped" if aborted == "stopped" else "fail" if aborted else "done"
+        self.course_info = self.item_info = self.file = None
+
     def _plan_now(self):
         return self._plan_ix.get((self.course_info or {}).get("id"))
 
@@ -296,13 +303,14 @@ class GuiReporter(mo.Reporter):
         fs = None
         if f:
             eta = (f["total"] - f["done"]) / f["speed"] if f["total"] and f["speed"] > 1 else None
-            fs = {"title": f["title"], "total": f["total"], "done": f["done"], "speed": f["speed"], "eta": eta}
+            fs = {"title": f["title"], "total": f["total"], "done": f["done"], "speed": f["speed"], "eta": eta,
+                  "archive": f["title"] == mo.ARCHIVE_STEP}
         result = getattr(self.app, "last_result", None) or {}
         ended = ("stopped" if result.get("aborted") == "stopped" else "done" if result.get("ok", True) else "fail")
         return {"lines": lines, "seq": self.seq, "downloads": downloads, "file": fs,
                 "course": self.course_info, "item": self.item_info, "schedule_step": self.schedule_step,
                 "counts": dict(self.counts),
-                "overall": self.overall(), "dseq": self.dseq,
+                "overall": self.overall(), "dseq": self.dseq, "run_dseq": self.run_dseq,
                 "plan": [dict(p, state=ended if p["state"] == "now" and self.app.job_state == "idle" else p["state"])
                          for p in self.plan_courses]}
 
@@ -545,7 +553,9 @@ class App:
                 if updater.due(self._upd_cfg()) and not self.upd_lock.locked():       # раз в сутки спросить GitHub о новой версии
                     threading.Thread(target=self.update_check, args=(False,), daemon=True).start()
                 hours = int(self.settings.get("electives_watch_hours", 6) or 6)
-                if (self.settings.get("electives_watch") and self.job_state == "idle" and self._el_creds()
+                auto = cfg["auto"]
+                electives_managed = auto["enabled"] and "electives" in auto["sections"]
+                if (self.settings.get("electives_watch") and not electives_managed and self.job_state == "idle" and self._el_creds()
                         and time.monotonic() - self.electives_checked > hours * 3600):
                     self.electives_checked = time.monotonic()
                     threading.Thread(target=self.electives_refresh, daemon=True).start()
@@ -617,10 +627,11 @@ class App:
                                   can_login=can_login or not moodle_only)
         self.auto_why = why
         if due:
-            self.rep.log(f"Автообновление: запускаю ({why}).")
-            self.auto_run(scheduled=True)
+            result = self.auto_run(scheduled=True, reason=why)
+            if not result["ok"]:
+                self.auto_why = result.get("error") or result.get("geo") or "запуск отложен"
 
-    def auto_run(self, scheduled=False) -> dict:
+    def auto_run(self, scheduled=False, reason="по таймеру") -> dict:
         acfg = watch.normalize(self.settings.get("watch"))["auto"]
         if not acfg["sections"]:
             return {"ok": False, "error": "Выберите хотя бы один раздел для автообновления."}
@@ -628,30 +639,28 @@ class App:
             if (set(acfg["sections"]) <= {"courses", "calendar"} and self.geo.get("warning")
                     and not self.settings.get("no_geo_check")):
                 return {"ok": False, "geo": self.geo["warning"]}
-            return self.start_job({"kind": "auto_sections", "config": acfg, "scheduled": scheduled})
+            if scheduled and not acfg["enabled"]:
+                return {"ok": False, "error": "выключено"}
+            return self.start_job({"kind": "auto_sections", "config": acfg, "scheduled": scheduled, "reason": reason})
 
     def _auto_sections_job(self, params):
         cfg = params["config"]
         control = self.control
-        failed, skipped, updated = [], [], []
+        failed, skipped, updated, partial = [], [], [], []
         sections = cfg["sections"]
         previous = watch.load_state(self.data_dir)["auto"]
+        retrying = params["scheduled"] and watch.auto_retry(cfg, previous)
         pending = previous.get("pending_sections")
-        now = time.time()
-        cycle = previous.get("cycle_started") or now
-        same_cycle = (datetime.fromtimestamp(cycle).date() == datetime.fromtimestamp(now).date()
-                      if cfg["every"] == 1440 else now - cycle < cfg["every"] * 60)
-        retry_sections = [key for key in sections if key in (pending or [])]
-        if params["scheduled"] and same_cycle and retry_sections and (previous.get("last_failed") or previous.get("running")):
-            sections = retry_sections
-        else:
-            cycle = now
+        if retrying and pending is not None:
+            sections = [key for key in sections if key in pending]
         aborted = None
         try:
-            watch.record_attempt(self.data_dir, now, sections=sections, cycle_started=cycle)
+            watch.record_attempt(self.data_dir, time.time(), sections=sections, retry=retrying)
+            if params["scheduled"]:
+                self.rep.log(f"Автообновление: запускаю ({params['reason']}).")
             if params["scheduled"] and cfg["notify_start"] and not self.quiet_auto:
                 mo.notify(mo.APP_NAME, "Автообновление началось.")
-            for key in sections:
+            for index, key in enumerate(sections):
                 control.checkpoint()
                 self.auto_section = label = watch.SECTIONS[key]
                 self.rep.log(f"Автообновление · {label}")
@@ -667,26 +676,45 @@ class App:
                     skipped.append(label)
                 elif result.get("ok"):
                     updated.append(label)
+                elif result.get("partial"):
+                    partial.append(key)
                 else:
                     failed.append(key)
+                watch.record_pending(self.data_dir, failed + partial + sections[index + 1:])
                 if reason := result.get("error"):
                     self.rep.log(f"{label}: {reason}", "warn")
         except mo.Stopped:
             aborted = "stopped"
+        except Exception as exc:
+            self.rep.log(f"Сбой автообновления: {mo.describe_error(exc)}", "error")
+            completed = set(updated) | set(skipped)
+            failed.extend(key for key in sections
+                          if key not in failed and key not in partial and watch.SECTIONS[key] not in completed)
         finally:
+            if control.stopped:
+                aborted = "stopped"
             parts = []
             if updated:
                 parts.append("обновлено: " + ", ".join(updated))
             if skipped:
                 parts.append("пропущено: " + ", ".join(skipped))
+            if partial:
+                parts.append("обновлено частично: " + ", ".join(watch.SECTIONS[key] for key in partial))
             if failed:
                 parts.append("не удалось обновить: " + ", ".join(watch.SECTIONS[key] for key in failed))
             text = "Автообновление остановлено." if aborted else "Автообновление. " + (" · ".join(parts) or "Нет данных для обновления.")
-            self.last_result = {"ok": not failed and not aborted, "text": text, "kind": "auto_sections", "aborted": aborted}
+            pending = failed + partial
+            self.last_result = {"ok": not pending and not aborted, "text": text, "kind": "auto_sections",
+                                "aborted": aborted, "partial": bool(partial or (updated and failed))}
             try:
-                watch.record_result(self.data_dir, not failed or bool(aborted), text, time.time(),
-                                    pending_sections=failed if not aborted else [])
+                finished = datetime.now()
+                watch.record_result(self.data_dir, not pending and not aborted, text, finished.timestamp(),
+                                    pending_sections=pending if not aborted else [])
                 self.rep.log(text)
+                persisted = watch.load_state(self.data_dir)["auto"]
+                nxt = watch.next_auto(watch.normalize(self.settings.get("watch"))["auto"], persisted, finished)
+                if nxt:
+                    self.rep.log(f"Автообновление: следующая попытка {nxt:%d.%m %H:%M}.")
             finally:
                 self.auto_section = ""
                 self._finish_course_job(not control.stopped)
@@ -726,14 +754,16 @@ class App:
                             self.job_kind = "auto"
                             self.active_course_ids = tuple(ids)
                         self._job({"auto": True, "sync": True, "course_ids": ids, "managed": True,
-                                   "grades": "grades" in cfg["sections"]})
+                                   "grades": "grades" in cfg["sections"], "zip": cfg["zip"]})
+                        self.rep.finish_courses(self.last_result.get("aborted"))
                 finally:
                     client.no_wait = was
                     client.control = self.idle_control
                     with self.lock:
                         self.job_kind = "auto_sections"
-            return {"ok": self.last_result["ok"] and not self.last_result.get("failures"),
-                    "error": self.last_result["text"] if not self.last_result["ok"] or self.last_result.get("failures") else ""}
+            if key == "courses" and self.last_result.get("failures") and self.last_result["ok"]:
+                return {"partial": True}
+            return {"ok": self.last_result["ok"], "error": "" if self.last_result["ok"] else self.last_result["text"]}
         if key == "search":
             r = self.search_start()
             if self.search_thread and self.search_thread.is_alive():
@@ -2025,6 +2055,9 @@ class App:
             if self.el_gen != gen:
                 return self._iot_fail(mo.Stopped())
             e = self._iot(password, username, run=True, control=control) if control else self._iot(password, username, run=True)
+            if control is not None:
+                e.c.retries = 0      # управляемая синхронизация повторит раздел по своему таймеру
+                e.c.net_retries = 0
             self.el_busy = True
             try:
                 st = e.refresh()
@@ -2312,6 +2345,8 @@ class App:
                          f"режим {opts.mode}, папка {opts.out_dir}")
             if auto:     # сначала сверяем диск: недостающее помечается к докачке, готовое пропускается
                 mo.prepare_auto_update(opts.out_dir, [c.id for c in selected], opts.mode, self.rep)
+            if auto and not params.get("zip", True):
+                opts.skip_zip = True
             res = mo.run_job(client, selected, opts, self.rep, self.control)
             took = mo.fmt_dur(time.monotonic() - t0)
             head = {"network": "Прервано: нет связи", "session": "Прервано: сессия истекла",

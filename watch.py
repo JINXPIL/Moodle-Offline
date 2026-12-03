@@ -24,7 +24,7 @@ LOCK_STALE = 180                   # замок без обновления до
 
 INTERVALS = (30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 10800)
 DEFAULT_INTERVAL = 900
-EVERY = (30, 60, 120, 180, 360, 720, 1440, 2880)                      # как часто автообновлять, мин
+EVERY = (15, 30, 45, 60, 90, 120, 180, 360, 720, 1440, 2880, 10080)                      # как часто автообновлять, мин
 SCOPES = {"all": "Все курсы", "selected": "Выбранные курсы", "existing": "Только уже скачанные"}
 SECTIONS = {"courses": "Курсы", "calendar": "Календарь", "schedule": "Расписание",
             "electives": "Элективы", "grades": "Успеваемость", "search": "Поиск"}
@@ -51,7 +51,9 @@ DEFAULTS = {
     "auto": {
         "enabled": False,           # «рубильник»: докачивать недостающее само
         "every": 1440,              # как часто, мин
-        "retry": 30,                # через сколько повторить, если не вышло, мин
+        "retry": 30,                # пауза после окончания неудачной попытки, мин
+        "retry_limit": 1,            # число дополнительных попыток в одном цикле
+        "zip": True,                # выполнять настроенное архивирование и при автообновлении
         "scope": "all",             # all — все курсы, selected — выбранные, existing — только уже скачанные
         "courses": [],              # id выбранных курсов (для scope=selected)
         "include_past": False,      # для scope=all: брать и прошедшие курсы
@@ -86,7 +88,7 @@ def minutes(s: str) -> int:
 def _clamp(v, lo, hi, default):
     try:
         v = int(float(v))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(lo, min(hi, v))
 
@@ -136,6 +138,8 @@ def normalize(raw) -> dict:
         "every": _clamp(a.get("every"), MIN_EVERY, MAX_EVERY,
                         360 if configured is None and a.get("enabled") else d["auto"]["every"]),
         "retry": _clamp(a.get("retry"), MIN_RETRY, MAX_RETRY, d["auto"]["retry"]),
+        "retry_limit": _clamp(a.get("retry_limit"), 0, 5, d["auto"]["retry_limit"]),
+        "zip": _bool(a.get("zip"), d["auto"]["zip"]),
         "scope": scope,
         "courses": ids,
         "include_past": _bool(a.get("include_past"), d["auto"]["include_past"]),
@@ -277,33 +281,41 @@ def auto_due(cfg: dict, st: dict, now: datetime, *, moodle_ok: bool | None, busy
     if not in_window(cfg["window"], now):
         nxt = next_open(cfg["window"], now)
         return False, "вне разрешённого времени" + (f" (откроется {nxt:%d.%m %H:%M})" if nxt else "")
-    t = now.timestamp()
-    last = float(st.get("last_attempt") or 0)
-    if not last:
+    if not st.get("last_attempt"):
         return True, "первый запуск"
-    retry = st.get("last_failed") or st.get("running")
-    if cfg["every"] == 1440 and not retry:
-        tomorrow = datetime.fromtimestamp(st.get("last_end") or last).date() + timedelta(days=1)
-        if now.date() >= tomorrow:
-            return True, "первое обновление за день"
-        return False, "сегодня уже обновлялось"
-    period = (cfg["retry"] if retry else cfg["every"]) * 60
-    if t - last >= period:
-        return True, "по таймеру"
-    return False, f"ещё рано (следующий запуск около {datetime.fromtimestamp(last + period):%H:%M})"
+    when = auto_deadline(cfg, st, now)
+    if now < when:
+        return False, f"ещё рано (следующий запуск {when:%d.%m %H:%M})"
+    if auto_retry(cfg, st):
+        return True, "повтор после сбоя"
+    return True, "первое обновление за день" if cfg["every"] == 1440 else "по таймеру"
+
+
+def auto_retry(cfg: dict, st: dict) -> bool:
+    pending = st.get("pending_sections")
+    return bool((st.get("last_failed") or st.get("running"))
+                and (pending is None or any(key in cfg.get("sections", ["courses"]) for key in pending))
+                and _clamp(st.get("retries_used"), 0, 5, 0) < cfg.get("retry_limit", 1))
+
+
+def auto_deadline(cfg: dict, st: dict, now: datetime) -> datetime:
+    last = st.get("last_attempt")
+    if not last:
+        return now
+    # При аварийном завершении last_end ещё относится к предыдущей попытке.
+    end = max(last, st.get("last_end") or last)
+    if auto_retry(cfg, st):
+        return datetime.fromtimestamp(end + cfg["retry"] * 60)
+    if cfg["every"] == 1440:
+        return datetime.fromtimestamp(end).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return datetime.fromtimestamp(end + cfg["every"] * 60)
 
 
 def next_auto(cfg: dict, st: dict, now: datetime) -> datetime | None:
     """Когда ориентировочно будет следующий запуск (для подписи в окне). None — выключено."""
-    if not cfg["enabled"]:
+    if not cfg["enabled"] or not cfg.get("sections", ["courses"]):
         return None
-    last = float(st.get("last_attempt") or 0)
-    retry = st.get("last_failed") or st.get("running")
-    when = now if not last else datetime.fromtimestamp(last + (cfg["retry"] if retry else cfg["every"]) * 60)
-    if last and cfg["every"] == 1440 and not retry:
-        when = datetime.fromtimestamp(st.get("last_end") or last).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    when = max(when, now)
-    return next_open(cfg["window"], when)
+    return next_open(cfg["window"], max(auto_deadline(cfg, st, now), now))
 
 
 # ── состояние на диске ───────────────────────────────────────────────────────
@@ -325,8 +337,9 @@ def _write_json(path: Path, data: dict):
 
 def load_state(data_dir: Path) -> dict:
     d = _read_json(Path(data_dir) / WATCH_FILE)
-    d.setdefault("auto", {})
-    d.setdefault("check", {})
+    for key in ("auto", "check"):
+        if not isinstance(d.get(key), dict):
+            d[key] = {}
     return d
 
 
@@ -347,12 +360,23 @@ def record_check(data_dir: Path, status: str, now: float):
         save_state(data_dir, st)
 
 
-def record_attempt(data_dir: Path, now: float, *, sections=None, cycle_started=None):
+def record_attempt(data_dir: Path, now: float, *, sections=None, retry=False):
     with STATE_LOCK:
         st = load_state(data_dir)
-        st["auto"].update(last_attempt=now, last_failed=False, running=True)
+        a = st["auto"]
+        used = _clamp(a.get("retries_used"), 0, 5, 0) + 1 if retry else 0
+        a.update(last_attempt=now, last_failed=False, running=True, retries_used=used)
         if sections is not None:
-            st["auto"].update(pending_sections=sections, cycle_started=cycle_started or now)
+            a["pending_sections"] = sections
+        else:
+            a.pop("pending_sections", None)
+        save_state(data_dir, st)
+
+
+def record_pending(data_dir: Path, sections: list):
+    with STATE_LOCK:
+        st = load_state(data_dir)
+        st["auto"]["pending_sections"] = sections
         save_state(data_dir, st)
 
 
@@ -415,7 +439,8 @@ def summary(cfg: dict, st: dict, now: datetime, net_status: str = "") -> dict:
     else:
         auto = f"автообновление: раз в {describe_every(a['every'])} ({describe_window(a['window'])})"
         if nxt:
-            auto += f"; следующее ~ {nxt:%d.%m %H:%M}"
+            label = "повтор" if auto_retry(a, st["auto"]) else "следующее"
+            auto += f"; {label} ~ {nxt:%d.%m %H:%M}"
     last = st["auto"].get("last_end")
     return {"check": chk, "auto": auto, "last_text": st["auto"].get("last_text", ""),
             "last_end": datetime.fromtimestamp(last).strftime("%d.%m %H:%M") if last else "",
