@@ -125,7 +125,7 @@ def summary(root) -> dict:
         return {"saved": False, "count": 0, "updated": "", "first": "", "last": "", "name": "", "published_until": ""}
     ls = d.get("lessons") or []
     meta = d.get("meta") or {}
-    return {"saved": True, "count": len(ls), "updated": meta.get("generated", ""), "name": meta.get("group", ""),
+    return {"saved": True, "count": sch.count_lessons(ls), "updated": meta.get("generated", ""), "name": meta.get("group", ""),
             "first": ls[0].get("date", "") if ls else "", "last": ls[-1].get("date", "") if ls else "",
             "published_until": meta.get("published_until", "")}
 

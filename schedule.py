@@ -630,6 +630,29 @@ def lesson_key(le: dict) -> str:
     return f"{le['date']}|{le['start']}|{subj}|{le.get('subgroup', '') or le.get('stream', '')}"
 
 
+def _lesson_text(value) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+# Поток определяет, кому показывать занятие. Одна лекция может быть записана для нескольких потоков.
+_OCCURRENCE_FIELDS = ("date", "start", "end", "subject", "type", "teacher", "room", "address", "subgroup", "note")
+
+
+def _remote_room(lesson: dict) -> bool:
+    return _lesson_text(lesson.get("room")) in {"дистанционно", "онлайн", "online"}
+
+
+def _occurrence_key(lesson: dict) -> tuple[str, ...]:
+    values = {field: _lesson_text(lesson.get(field)) for field in _OCCURRENCE_FIELDS}
+    if _remote_room(lesson):
+        values.update(room="дистанционно", address="")
+    return tuple(values.values())
+
+
+def count_lessons(lessons: list) -> int:
+    return len({_occurrence_key(lesson) for lesson in lessons})
+
+
 # ════════════════════════════════════════════════════════════════════════════
 #  EXCEL-РАСПИСАНИЕ СевГУ: поиск ссылок на странице университета и выбор нужного файла
 # ════════════════════════════════════════════════════════════════════════════
@@ -1064,7 +1087,7 @@ class ScheduleJob:
         merged = self.write_outputs()
         if self.public_pdfs and self.browser:
             self._sevsu_pdfs(*self.public_pdfs)
-        self.stats["lessons"] = len(merged)
+        self.stats["lessons"] = count_lessons(merged)
         published = self.site_info.get("published_until", "")
         notes = []
         if published and published < b.isoformat():
@@ -1079,7 +1102,7 @@ class ScheduleJob:
         note = " ".join(notes)
         if note:
             self.rep.log("  " + note, "warn")
-        return {"range": [a.isoformat(), b.isoformat()], "per_source": results, "total": len(merged),
+        return {"range": [a.isoformat(), b.isoformat()], "per_source": results, "total": self.stats["lessons"],
                 "dir": SCHEDULE_DIR, "note": note}
 
     def _confirmed_schedule(self, read, initial=None, stop_if_unavailable=False):
@@ -1855,6 +1878,7 @@ def load_merged(root: Path, group: str = "", catalog=None) -> list:
     """Пары из всех источников папки. group — чья это папка: файл источника, записанный для другой группы
     (осталось после смены своей группы), пропускается — иначе в расписании смешались бы две группы."""
     by_key = {}
+    merged = []
     loaded = {}
     catalog = SOURCES if catalog is None else catalog
     order = [k for k in catalog if k != "excel"] + (["excel", SESSION_EXCEL_SRC] if "excel" in catalog else []) + [IMPORT_SRC]
@@ -1878,20 +1902,36 @@ def load_merged(root: Path, group: str = "", catalog=None) -> list:
 
     for src in order:
         for le in loaded.get(src, {}).get("lessons", []):
-            k = lesson_key(le)
-            if k in by_key:
-                ex = by_key[k]
+            slot = tuple(_lesson_text(le.get(field)) for field in ("date", "start", "subject", "subgroup", "stream"))
+            candidates = by_key.setdefault(slot, [])
+            key = _occurrence_key(le)
+            match = next(((origins, row) for origins, row in candidates if _occurrence_key(row) == key), None)
+            if match is None:
+                # У разных источников аудитории и ФИО могут отличаться. Уточняем только
+                # однозначное совпадение по типу, а отдельные записи одного источника сохраняем.
+                matches = [(origins, row) for origins, row in candidates if src not in origins
+                           and _lesson_text(row.get("type")) == _lesson_text(le.get("type"))]
+                if len(matches) == 1:
+                    match = matches[0]
+            if match is not None:
+                origins, ex = match
+                origins.add(src)
                 for fld in ("end", "type", "room", "address", "teacher", "subgroup", "stream", "pair"):
+                    if fld == "address" and (_remote_room(ex) or
+                            (_lesson_text(le.get("room")) and _lesson_text(ex.get("room")) != _lesson_text(le["room"]))):
+                        continue
                     if not ex.get(fld) and le.get(fld):
                         ex[fld] = le[fld]
                 ex["src"] = sorted(set(ex.get("src", [])) | set(le.get("src", [src])))
             elif src in ("excel", SESSION_EXCEL_SRC, IMPORT_SRC) and in_covered(le["date"]):
                 continue
             else:
-                by_key[k] = dict(le, src=le.get("src", [src]))
-    for le in by_key.values():
+                row = dict(le, src=le.get("src", [src]))
+                candidates.append(({src}, row))
+                merged.append(row)
+    for le in merged:
         le["kind"] = kind_of(le.get("type", ""))
-    return sorted(by_key.values(), key=lambda x: (x["date"], x["start"], x.get("subgroup", "")))
+    return sorted(merged, key=lambda x: (x["date"], x["start"], x.get("subgroup", "")))
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -1921,7 +1961,11 @@ def render_ics(lessons: list, group: str) -> str:
     now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Moodle Offline//Расписание СевГУ//RU", "CALSCALE:GREGORIAN",
              f"X-WR-CALNAME:Расписание {group}", "X-WR-TIMEZONE:Europe/Moscow"]
+    seen, event_ids = set(), set()
     for le in lessons:
+        key = _occurrence_key(le)
+        if key in seen:
+            continue
         try:
             d = date.fromisoformat(le["date"])
             h1, m1 = map(int, le["start"].split(":"))
@@ -1937,8 +1981,13 @@ def render_ics(lessons: list, group: str) -> str:
         if le.get("subgroup"):
             title += f" · подгр. {le['subgroup']}"
         desc = "\n".join(x for x in (le.get("teacher"), le.get("note")) if x)
-        loc = " · ".join(x for x in (le.get("room"), le.get("address")) if x)
-        uid = hashlib.sha1(lesson_key(le).encode()).hexdigest()[:20] + "@moodle-offline"
+        loc = " · ".join(x for x in (le.get("room"), "" if _remote_room(le) else le.get("address")) if x)
+        seen.add(key)
+        identity = lesson_key(le)
+        if identity in event_ids:
+            identity = json.dumps(key, ensure_ascii=False)
+        event_ids.add(identity)
+        uid = hashlib.sha1(identity.encode()).hexdigest()[:20] + "@moodle-offline"
         lines += ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{now}",
                   f"DTSTART:{st.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}", f"DTEND:{en.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}",
                   _ics_fold("SUMMARY:" + _ics_escape(title))]
@@ -1957,14 +2006,22 @@ def viewer_id() -> str:
 
 
 def render_viewer(lessons: list, meta: dict) -> str:
-    data = json.dumps({"meta": meta, "lessons": lessons}, ensure_ascii=False).replace("</", "<\\/")
+    occurrences = {}
+    rows = []
+    for lesson in lessons:
+        key = _occurrence_key(lesson)
+        row = dict(lesson, occurrence=occurrences.setdefault(key, len(occurrences)))
+        if _remote_room(lesson):
+            row["address"] = ""
+        rows.append(row)
+    data = json.dumps({"meta": meta, "lessons": rows}, ensure_ascii=False).replace("</", "<\\/")
     return (VIEWER_HTML.replace("__VID__", viewer_id()).replace("__DATA__", data)
             .replace("__GROUP__", htmllib.escape(meta.get("group", ""))))
 
 
 def refresh_viewer(root: Path) -> bool:
     """Если сохранённая «Расписание/index.html» собрана старым просмотрщиком — собрать заново из schedule.json.
-    Данные не трогает и в сеть не ходит. True — страница пересоздана."""
+    Обновляет также экспорт календаря из кеша. В сеть не ходит. True — страница пересоздана."""
     idx, sj = Path(root) / "index.html", Path(root) / "schedule.json"
     if not sj.exists():
         return False
@@ -1977,10 +2034,13 @@ def refresh_viewer(root: Path) -> bool:
     try:
         with mo.fopen(sj, "r", encoding="utf-8") as f:
             d = json.load(f)
-        html = render_viewer(d.get("lessons", []), d.get("meta", {}))
+        lessons, meta = d.get("lessons", []), d.get("meta", {})
+        html = render_viewer(lessons, meta)
+        group = saved_group(root) or str(meta.get("group") or "")
+        mo.write_text_atomic(Path(root) / "raspisanie.ics", render_ics(lessons, group))
+        mo.write_text_atomic(idx, html)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    mo.write_text_atomic(idx, html)
     return True
 
 
@@ -2305,7 +2365,20 @@ const srcOk = l => { const s = l.src || []; if (!hasMe || !hasGroup) return true
 const streamOk = l => !l.stream || smode !== "hide" || mine.has(l.stream) || usesPersonal(l);
 const ok = l => srcOk(l) && streamOk(l) && (!sub || !l.subgroup || l.subgroup === sub) && !kinds.has(l.kind || "other") &&
   (!q || [l.subject, l.teacher, l.room, l.type, l.address, l.stream].join(" ").toLowerCase().includes(q));
-const on = d => (byDate.get(d) || []).filter(ok);
+function visibleLessons(rows){
+  const cards = new Map();
+  for (const lesson of rows) {
+    if (!ok(lesson)) continue;
+    const streams = cards.get(lesson.occurrence)?.streams;
+    if (streams) {
+      if (lesson.stream) streams.add(lesson.stream);
+    } else {
+      cards.set(lesson.occurrence, {...lesson, streams: new Set(lesson.stream ? [lesson.stream] : [])});
+    }
+  }
+  return [...cards.values()];
+}
+const on = d => visibleLessons(byDate.get(d) || []);
 const filtersActive = () => !!(sub || kinds.size || q || (streamList.length && smode !== "off"));
 
 /* ---- разметка пары ---- */
@@ -2313,12 +2386,13 @@ let nowT = "";
 function lessonHTML(l){
   const isToday = l.date === iso(today), past = parse(l.date) < today || (isToday && (l.end || l.start) <= nowT);
   const live = isToday && l.start <= nowT && (l.end || "23:59") > nowT;
-  const mark = l.stream && smode === "mark" ? (mine.has(l.stream) ? " mine" : " dim") : "";
+  const streams = [...l.streams];
+  const mark = streams.length && smode === "mark" ? (streams.some(s => mine.has(s)) ? " mine" : " dim") : "";
   const place = (l.room ? `<b>${esc(l.room)}</b>` : "") + (l.address ? `${l.room ? '<span class="ad"> · ' : '<span class="ad">'}${esc(l.address)}</span>` : "");
   return `<div class="les k-${l.kind || "other"}${past && !live ? " past" : ""}${live ? " on" : ""}${mark}">
     <div class="t"><b>${esc(l.start)}</b>${l.end ? `<span class="te">${esc(l.end)}</span>` : ""}</div>
     <div><div class="s">${esc(l.subject)}</div>
-      <div class="tg">${live ? '<span class="live">идёт сейчас</span>' : ""}<span class="tag">${pair(l.type || KIND[l.kind] || KIND.other, shortType(l.type || KIND[l.kind] || KIND.other))}</span>${l.stream ? `<span class="st">${esc(l.stream)}</span>` : ""}${l.subgroup ? `<span class="sg">подгр. ${esc(l.subgroup)}</span>` : ""}</div>
+      <div class="tg">${live ? '<span class="live">идёт сейчас</span>' : ""}<span class="tag">${pair(l.type || KIND[l.kind] || KIND.other, shortType(l.type || KIND[l.kind] || KIND.other))}</span>${streams.map(s => `<span class="st">${esc(s)}</span>`).join("")}${l.subgroup ? `<span class="sg">подгр. ${esc(l.subgroup)}</span>` : ""}</div>
       ${place ? `<div class="m rm">${place}</div>` : ""}${l.teacher ? `<div class="m tc">${pair(l.teacher, shortName(l.teacher))}</div>` : ""}${l.note ? `<div class="m nt">${esc(l.note)}</div>` : ""}</div></div>`;
 }
 function dayCard(d, opts = {}){
@@ -2366,7 +2440,7 @@ function renderMonth(){
   return html + `<div class="dayh"><b>${WD[(cur.getDay() + 6) % 7]}, ${cur.getDate()} ${MN[cur.getMonth()]}</b><span class="muted">${ls.length ? ls.length + " " + plural(ls.length) : ""}</span></div>` + dayCard(cur, {head: false, one: true, none: noneBlock(id)});
 }
 function renderList(){
-  const all = L.filter(ok); if (!all.length) return `<div class="empty-all">Ничего не найдено.</div>`;
+  const all = visibleLessons(L); if (!all.length) return `<div class="empty-all">Ничего не найдено.</div>`;
   const td = iso(today), past = all.filter(l => l.date < td), shown = (q || showPast) ? all : all.filter(l => l.date >= td);
   const pastDays = new Set(past.map(l => l.date)).size;
   let html = "";
@@ -2386,7 +2460,7 @@ function titleOf(){
   if (v === "week") { const a = mondayOf(cur), b = add(a, 6);
     return [a.getMonth() === b.getMonth() ? `${a.getDate()} — ${b.getDate()} ${(tiny ? MNS : MN)[b.getMonth()]}` : `${a.getDate()} ${MNS[a.getMonth()]} — ${b.getDate()} ${MNS[b.getMonth()]}`, `неделя · ${b.getFullYear()}`]; }
   if (v === "month") return [MN1[cur.getMonth()], String(cur.getFullYear())];
-  const n = L.filter(ok).length; return ["Все пары", `${n} ${plural(n)}`];
+  const n = visibleLessons(L).length; return ["Все пары", `${n} ${plural(n)}`];
 }
 function stripHTML(){
   const m = mondayOf(cur); let s = "";
@@ -2517,7 +2591,7 @@ kc.innerHTML = Object.entries(KIND).map(([k, t]) => `<span class="chip ${kinds.h
 kc.onclick = e => { const c = e.target.closest(".chip"); if (!c) return; const k = c.dataset.k; kinds.has(k) ? kinds.delete(k) : kinds.add(k);
   c.classList.toggle("off"); LS.set("rs_kinds", JSON.stringify([...kinds])); render(); };
 if (!OWN) $("other").hidden = false;
-$("foot").innerHTML = `Расписание ${esc(M.group || "")} · сохранено ${esc(M.generated || "")}${M.changed ? " · на сайте изменено " + esc(M.changed) : ""} · пар: ${L.length}${L.length ? " · " + ru(L[0].date) + " — " + ru(L[L.length - 1].date) : ""}<br>` +
+$("foot").innerHTML = `Расписание ${esc(M.group || "")} · сохранено ${esc(M.generated || "")}${M.changed ? " · на сайте изменено " + esc(M.changed) : ""} · пар: ${new Set(L.map(l => l.occurrence)).size}${L.length ? " · " + ru(L[0].date) + " — " + ru(L[L.length - 1].date) : ""}<br>` +
   "Сохранено для офлайна — открывается и без интернета. Источники: " + Object.entries(M.sites || {}).filter(([k, u]) => u).map(([k, u]) => `<a href="${esc(u)}">${esc((M.sources || {})[k] || k)}</a>`).join(" · ");
 $("foot").onclick = e => {
   const link = e.target.closest("a[href]");

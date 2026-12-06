@@ -132,6 +132,21 @@ mg = sch.load_merged(root)
 d26 = [x for x in mg if x["date"] == "2026-10-26"]
 check("в день, который знает сайт, лишние пары Excel не добавляются (могли быть отменены)", len(d26) == 1 and d26[0]["teacher"] == "Кузнецова Мария Ивановна" and sorted(d26[0]["src"]) == ["excel", "schedule"], str(d26))
 check("в остальные дни Excel заполняет расписание", any(x["date"] == "2026-10-27" for x in mg))
+# Одно занятие для двух потоков и отдельные пары с тем же временем.
+base = dict(site["lessons"][0], teacher="Егорова Анастасия Олеговна", room="Дистанционно", stream="ЗПД/б-25-1-о")
+other_stream = dict(base, stream="ЗПД/б-25-2-о", address="Старый адрес из Excel")
+lab = dict(base, type="Лабораторная (ЛЗ)")
+other_room = dict(base, room="I-А-503")
+subgroup = dict(base, subgroup="1")
+rows = [base, other_stream, lab, other_room, subgroup]
+site["lessons"] = rows
+(root / "data" / "schedule.json").write_text(json.dumps(site, ensure_ascii=False), encoding="utf-8")
+same_day = [le for le in sch.load_merged(root) if le["date"] == base["date"]]
+check("слияние сохраняет обе записи потоков, тип, аудиторию и подгруппу", len(same_day) == 5, str(same_day))
+check("в счётчике общая пара двух потоков учитывается один раз", sch.count_lessons(same_day) == 4)
+ics = sch.render_ics(same_day, "test")
+uids = [line for line in ics.splitlines() if line.startswith("UID:")]
+check("в ICS одна общая пара, отдельные занятия имеют разные UID", len(uids) == len(set(uids)) == 4)
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\nИтого: {ok} PASS, {bad} FAIL")
 sys.exit(1 if bad else 0)
