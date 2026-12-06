@@ -1667,7 +1667,7 @@ class App:
             with mo.fopen(out / sched.SCHEDULE_DIR / "schedule.json", "r", encoding="utf-8") as f:
                 d = json.load(f)
             ls = d.get("lessons", [])
-            info.update(saved=True, count=len(ls), updated=d.get("meta", {}).get("generated", ""),
+            info.update(saved=True, count=sched.count_lessons(ls), updated=d.get("meta", {}).get("generated", ""),
                         first=ls[0]["date"] if ls else "", last=ls[-1]["date"] if ls else "")
             pub = d.get("meta", {}).get("published_until", "")
             if pub and pub < sched.semester_end(date.today()).isoformat():   # показываем, только если сайт выложил не весь семестр
