@@ -59,7 +59,15 @@ svg{flex:none}
 .avatar{width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--accent) 18%,var(--raised));color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px}
 .account-trigger{display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:inherit;cursor:pointer;text-align:left}
 #accountsDialog{width:min(540px,calc(100vw - 24px));max-height:85dvh;border:1px solid var(--line);border-radius:16px;background:var(--surface-solid);color:var(--text);padding:16px}
-#accountsDialog::backdrop{background:#0008}
+#accountsDialog::backdrop,#courseLayoutDialog::backdrop{background:#0008}
+#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
+.cl-controls,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cl-controls .txt{flex:1 1 165px;min-width:0}
+.cl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.cl-row>div:first-child{flex:1 1 190px;overflow-wrap:anywhere}
+.cl-row small{display:block;color:var(--muted)}
+.cl-actions .btn{min-height:36px}
+@media(max-width:700px){.cl-actions .btn{min-height:44px}}
 .account-head,.account-row,.account-actions{display:flex;align-items:center;gap:8px}
 .account-head{justify-content:space-between;margin-bottom:12px}
 .account-head h2{margin:0;font-size:18px}
@@ -1437,7 +1445,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
             <h2>Курсы</h2>
             <div class="chips" id="filters">
               <button class="chip on" data-f="current">Текущие</button><button class="chip" data-f="past">Прошлые</button>
-              <button class="chip" data-f="hidden">Скрытые</button><button class="chip" data-f="all">Все</button>
+              <button class="chip" data-f="pinned">Закреплённые</button><button class="chip" data-f="hidden">Скрытые</button><button class="chip" data-f="all">Все</button>
             </div>
             <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" placeholder="Поиск курса"></div>
             <button class="btn ghost" id="selAll">Выбрать все</button>
@@ -1446,6 +1454,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <button class="btn primary" id="startBtn" title="Отметьте курсы галочкой в углу карточки. Нажатие на саму карточку открывает курс.">Скачать выбранные</button>
               <button class="btn" id="syncBtn" title="Быстрая синхронизация: только новое в выбранных курсах">Синхронизация</button>
             </div>
+            <button class="btn" id="courseLayoutOpen">Управлять курсами</button>
             <button class="icon-btn vwbtn" data-vw="courses" title="Настроить вид" aria-label="Настроить вид"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg></button><button class="icon-btn" id="refreshBtn" title="Обновить список курсов"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>
           </div>
           <div class="grid" id="grid"></div>
@@ -1740,6 +1749,15 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
   </section>
 </div>
+<dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
+  <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose">Готово</button></div>
+  <div class="cl-controls">
+    <input class="txt" id="courseLayoutQuery" type="search" aria-label="Найти курс для настройки" placeholder="Найти курс">
+    <button class="btn" id="courseLayoutReset">Сбросить список</button>
+  </div>
+  <p class="hint">Стрелки меняют порядок, закреплённые курсы идут первыми. Скрытые можно вернуть здесь или во вкладке «Скрытые».</p>
+  <div id="courseLayoutList"></div>
+</dialog>
 <dialog id="accountsDialog" aria-labelledby="accountsTitle">
   <div class="account-head"><h2 id="accountsTitle">Аккаунты Moodle</h2><button class="btn" id="accountsClose">Закрыть</button></div>
   <div id="accountsList"></div>
@@ -2471,8 +2489,24 @@ $("#accountsList").onclick = e => {
 };
 
 /* ── курсы ── */
-const visible = c => (filter === "all" || (filter === "current" && !c.past && !c.hidden) || (filter === "past" && c.past && !c.hidden) || (filter === "hidden" && c.hidden))
-                   && (!query || (c.fullname + " " + c.shortname + " " + c.category).toLowerCase().includes(query)) && (!vGet("courses", "onlydl") || c.downloaded);
+const COURSE_LAYOUT_KEY = "mo_course_layout";
+let courseLayout = {hidden: [], pinned: [], order: []};
+try {
+  const saved = JSON.parse(localStorage.getItem(COURSE_LAYOUT_KEY) || "{}");
+  for (const key of Object.keys(courseLayout)) {
+    if (Array.isArray(saved?.[key])) courseLayout[key] = [...new Set(saved[key].filter(Number.isSafeInteger))];
+  }
+} catch (e) {}
+const personallyHidden = c => courseLayout.hidden.includes(c.id);
+const isPinned = c => courseLayout.pinned.includes(c.id);
+const courseMatches = (c, q) => [c.fullname, c.shortname, c.category].join(" ").toLowerCase().includes(q);
+function visible(c){
+  if (filter === "hidden") return (personallyHidden(c) || c.hidden) && courseMatches(c, query);
+  if (personallyHidden(c) || !courseMatches(c, query) || (vGet("courses", "onlydl") && !c.downloaded)) return false;
+  if (filter === "all") return true;
+  if (filter === "pinned") return isPinned(c);
+  return !c.hidden && Boolean(c.past) === (filter === "past");
+}
 function coverStyle(c){
   const h = (c.id * 47) % 360;
   return `background-image:linear-gradient(135deg,hsl(${h} 62% 46%),hsl(${(h+40)%360} 70% 36%))`;
@@ -2480,30 +2514,34 @@ function coverStyle(c){
 function initials(c){ return (c.shortname || c.fullname).replace(/[^\p{L}\p{N} ]/gu," ").split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase(); }
 function vDate(t){ const m = /(\d+)\.(\d+)\.(\d+)(?:\s+(\d+):(\d+))?/.exec(t || ""); return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : 0; }
 function sortCourses(a){
-  const k = vGet("courses", "sort"); if (k === "def") return a;
+  const k = vGet("courses", "sort");
   const b = a.slice();
   if (k === "name") b.sort((x, y) => (x.fullname || "").localeCompare(y.fullname || "", "ru"));
   else if (k === "recent") b.sort((x, y) => vDate(y.updated) - vDate(x.updated));
   else if (k === "prog") b.sort((x, y) => (y.progress ?? -1) - (x.progress ?? -1));
-  return b;
+  else if (k === "manual") {
+    const rank = new Map(courseLayout.order.map((id, i) => [id, i]));
+    b.sort((x, y) => (rank.get(x.id) ?? Infinity) - (rank.get(y.id) ?? Infinity));
+  }
+  return b.sort((x, y) => Number(isPinned(y)) - Number(isPinned(x)));
 }
 function cardHtml(c){
   const img = c.image ? (c.image.startsWith("data:") ? c.image : c.image + "&t=" + encodeURIComponent(T)) : "";
-  const tag = c.hidden ? "скрыт" : c.past ? "прошлый" : c.future ? "будущий" : "";
+  const tag = personallyHidden(c) ? "скрыт у меня" : c.hidden ? "скрыт в Moodle" : isPinned(c) ? "закреплён" : c.past ? "прошлый" : c.future ? "будущий" : "";
   return `<div class="card ${selected.has(c.id) ? "sel" : ""}${tag ? " tagged" : ""}" data-id="${c.id}">
     <span class="check"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>
     <div class="cover" style="${coverStyle(c)}">${img ? `<img src="${esc(img)}" loading="lazy" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : `<div class="ini">${esc(initials(c))}</div>`}</div>
     <div class="cbody"><div class="cat">${esc(c.category || " ")}</div><div class="ctitle" title="${esc(c.fullname)}">${esc(c.fullname)}</div>
       ${c.progress != null ? `<div class="prog" title="Выполнено в Moodle: ${Math.round(c.progress)}%"><i style="width:${Math.round(c.progress)}%"></i></div>` : `<div style="margin-top:auto"></div>`}
       <div class="cfoot"><span>${c.downloaded ? `<span class="cdl">Скачано ${c.downloaded}</span><span class="cdt"> · ${esc(c.updated.split(" ")[0])}</span>` : "Ещё не скачан"}${c.grade ? ` <span class="gr" title="Оценка в Moodle на момент последней загрузки">оценка ${esc(c.grade)}</span>` : ""}</span>
-      ${c.dir ? `<button class="mini" data-open="${esc(c.dir)}" title="Открыть папку курса">Папка</button>` : ""}</div></div>${tag ? `<span class="tag">${tag}</span>` : ""}</div>`;
+      ${c.dir ? `<button class="mini" data-open="${esc(c.dir)}" title="Открыть папку курса">Папка</button>` : ""}${personallyHidden(c) ? '<button class="mini" data-course-restore>Вернуть</button>' : ""}</div></div>${tag ? `<span class="tag">${tag}</span>` : ""}</div>`;
 }
 function renderGrid(){
   const list = sortCourses(courses.filter(visible));
   let html;
   if (!list.length) html = `<div class="empty">${courses.length ? "Ничего не найдено — попробуйте другой фильтр." : "Курсы загружаются…"}</div>`;
-  else if (vGet("courses", "group") === "cat") {
-    const m = new Map(); list.forEach(c => { const k = c.category || "Без категории"; if (!m.has(k)) m.set(k, []); m.get(k).push(c); });
+  else if (vGet("courses", "group") === "cat" && vGet("courses", "sort") !== "manual") {
+    const m = new Map(); list.forEach(c => { const k = isPinned(c) ? "Закреплённые" : c.category || "Без категории"; if (!m.has(k)) m.set(k, []); m.get(k).push(c); });
     html = [...m].map(([k, a]) => `<div class="grp">${esc(k)}<span>${a.length}</span></div>` + a.map(cardHtml).join("")).join("");
   } else html = list.map(cardHtml).join("");
   $("#grid").innerHTML = html;
@@ -2514,6 +2552,7 @@ $("#grid").addEventListener("click", e => {
   if (open) { e.stopPropagation(); api("/api/open", {path: open.dataset.open}); return; }
   const card = e.target.closest(".card"); if (!card) return;
   const id = +card.dataset.id;
+  if (e.target.closest("[data-course-restore]")) { toggleCourseLayout("hidden", id); return; }
   if (e.target.closest(".check")) {          // галочка — выбрать для загрузки
     selected.has(id) ? selected.delete(id) : selected.add(id);
     card.classList.toggle("sel", selected.has(id)); saveSel(); updateSelInfo(); return;
@@ -2548,7 +2587,73 @@ function updateSelInfo(){
       : queueing ? "Добавить в очередь" : CV.d.downloaded ? "Обновить курс" : "Скачать курс";
   }
 }
-async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); if (S?.job) renderDownloadQueue(S.job); }
+async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); if (courseLayoutDialog.open) renderCourseLayout(); if (S?.job) renderDownloadQueue(S.job); }
+
+const courseLayoutDialog = $("#courseLayoutDialog");
+const courseLayoutList = $("#courseLayoutList");
+function saveCourseLayout(){
+  try { localStorage.setItem(COURSE_LAYOUT_KEY, JSON.stringify(courseLayout)); } catch (e) {}
+}
+function toggleCourseLayout(key, id){
+  const values = courseLayout[key];
+  courseLayout[key] = values.includes(id) ? values.filter(value => value !== id) : [...values, id];
+  saveCourseLayout();
+  renderGrid();
+  if (courseLayoutDialog.open) renderCourseLayout();
+}
+function layoutCourses(){
+  const q = $("#courseLayoutQuery").value.trim().toLowerCase();
+  return sortCourses(courses).filter(c => courseMatches(c, q));
+}
+function renderCourseLayout(){
+  const list = layoutCourses();
+  courseLayoutList.innerHTML = list.map((c, i) => {
+    const pinned = isPinned(c), hidden = personallyHidden(c);
+    const status = hidden ? "Скрыт у меня" : c.hidden ? "Скрыт в Moodle" : c.past ? "Прошлый" : "Текущий";
+    const movable = neighbor => neighbor && pinned === isPinned(neighbor);
+    return `<div class="cl-row" data-course-layout-id="${c.id}"><div><b>${esc(c.fullname)}</b><small>${status}</small></div>
+      <div class="cl-actions">
+        <button class="btn" data-course-action="up" aria-label="Выше: ${esc(c.fullname)}" ${movable(list[i-1]) ? "" : "disabled"}>↑</button>
+        <button class="btn" data-course-action="down" aria-label="Ниже: ${esc(c.fullname)}" ${movable(list[i+1]) ? "" : "disabled"}>↓</button>
+        <button class="btn" data-course-action="pinned">${pinned ? "Открепить" : "Закрепить"}</button>
+        <button class="btn" data-course-action="hidden">${hidden ? "Вернуть" : "Скрыть"}</button>
+      </div></div>`;
+  }).join("") || '<div class="empty">Курсы не найдены.</div>';
+}
+$("#courseLayoutOpen").onclick = () => { $("#courseLayoutQuery").value = ""; renderCourseLayout(); courseLayoutDialog.showModal(); };
+$("#courseLayoutClose").onclick = () => courseLayoutDialog.close();
+$("#courseLayoutQuery").oninput = renderCourseLayout;
+$("#courseLayoutReset").onclick = () => {
+  if (!confirm("Вернуть скрытые вами курсы и сбросить их порядок и закрепление?")) return;
+  courseLayout = {hidden: [], pinned: [], order: []};
+  saveCourseLayout();
+  if (vGet("courses", "sort") === "manual") vSet("courses", "sort", "def");
+  renderGrid();
+  renderCourseLayout();
+};
+courseLayoutList.onclick = e => {
+  const button = e.target.closest("[data-course-action]");
+  if (!button) return;
+  const action = button.dataset.courseAction;
+  const id = Number(button.closest("[data-course-layout-id]").dataset.courseLayoutId);
+  if (action === "hidden" || action === "pinned") toggleCourseLayout(action, id);
+  else {
+    const list = layoutCourses();
+    const from = list.findIndex(c => c.id === id);
+    const neighbor = list[from + (action === "up" ? -1 : 1)];
+    if (!neighbor || isPinned(list[from]) !== isPinned(neighbor)) return;
+    const ids = sortCourses(courses).map(c => c.id);
+    const a = ids.indexOf(id), b = ids.indexOf(neighbor.id);
+    [ids[a], ids[b]] = [ids[b], ids[a]];
+    const known = new Set(ids);
+    courseLayout.order = [...ids, ...courseLayout.order.filter(id => !known.has(id))];
+    saveCourseLayout();
+    vSet("courses", "sort", "manual");
+    renderCourseLayout();
+  }
+  const row = courseLayoutList.querySelector(`[data-course-layout-id="${id}"]`);
+  (row?.querySelector(`[data-course-action="${action}"]:not(:disabled)`) || row?.querySelector("button:not(:disabled)"))?.focus();
+};
 /* ── данные программы: где лежат и перенос с прошлой версии ── */
 let dataNoticeShown = false;
 function renderData(d){
@@ -2934,7 +3039,7 @@ const V_DV = {roomy: 1.35, std: 1, dense: .65};
 const VIEWDEF = {
   courses: {name: "Курсы", opts: [
     {k: "style", t: "Стиль", v: [["cards", "Карточки"], ["list", "Список"]]},
-    {k: "sort", t: "Сортировка", v: [["def", "Как на сайте"], ["name", "По названию"], ["recent", "Недавно скачанные"], ["prog", "По выполнению"]]},
+    {k: "sort", t: "Сортировка", v: [["def", "Как на сайте"], ["manual", "Мой порядок"], ["name", "По названию"], ["recent", "Недавно скачанные"], ["prog", "По выполнению"]]},
     V_DENS,
     {k: "cover", t: "Картинка", v: [["show", "Показывать"], ["off", "Скрыть"]]},
     {k: "cols", t: "Колонок на телефоне", v: [["auto", "Авто"], ["1", "Одна"], ["2", "Две"]]},
@@ -3668,6 +3773,7 @@ document.addEventListener("fullscreenchange", updatePreviewFullscreen);
 $("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
+  if (courseLayoutDialog.open) { courseLayoutDialog.close(); return true; }
   if (accountsDialog.open) { accountsDialog.close(); return true; }
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
   if (open === previewModal && previewIsFull()) { leavePreviewFullscreen(); return true; }
