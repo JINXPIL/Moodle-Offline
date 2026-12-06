@@ -70,11 +70,12 @@ if node:
     check("20. goodCols: авто и 1–4 как есть (и числом), всё прочее — «авто»", got == ["auto", "1", "2", "4", "auto", "auto", "auto", "auto", "auto"], got)
     fit = re.search(r"function fittedCols\([^\n]*\n[^}]+\}", script).group(0)
     fit_cases = [["4", 320, 1, True], ["4", 360, 1.8, True], ["4", 390, 0.8, True],
-                 ["2", 900, 1, True], ["4", 1280, 1.8, False], ["auto", 1280, 1, False]]
+                 ["2", 900, 1, True], ["4", 1280, 1.8, False], ["auto", 1280, 1, False],
+                 ["auto", 360, 1, True], ["auto", 360, 1.8, True]]
     r = subprocess.run([node, "-e", fit + f"console.log(JSON.stringify({json.dumps(fit_cases)}.map(x => fittedCols(...x))));"],
                        capture_output=True, text=True)
-    check("20а. сетка на телефоне сужается при увеличении текста; ПК сохраняет выбранную раскладку",
-          r.returncode == 0 and json.loads(r.stdout) == ["2", "1", "3", "2", "4", "auto"], r.stdout or r.stderr)
+    check("20а. на телефоне масштаб меняет только сетку «Авто», ручной выбор сохраняется",
+          r.returncode == 0 and json.loads(r.stdout) == ["4", "4", "4", "2", "4", "auto", "2", "1"], r.stdout or r.stderr)
     fn2 = re.search(r"const TYPE_SHORT = .*?const shortName = .*?\}\)\.join\(\", \"\);", script, re.S).group(0)
     probe2 = fn2 + """
 console.log(JSON.stringify([

@@ -2058,6 +2058,11 @@ VIEWER_HTML = r"""<!DOCTYPE html>
 html{font-size:14px;-webkit-text-size-adjust:100%;touch-action:pan-x pan-y}   /* pan-x pan-y: браузер не увеличивает страницу щипком — щипок меняет масштаб расписания (ниже) */
 /* масштаб — только у содержимого: верхняя панель остаётся прежней и не отнимает место у списка (раньше вместе с текстом росла и она) */
 main,footer{zoom:var(--sc)}
+html[data-week-overview] main{width:var(--week-width,720px);max-width:none;zoom:var(--week-fit,1)}
+html[data-week-overview] footer{display:none}
+html[data-week-overview] .days .les{padding-block:3px}
+html[data-week-overview] .days .les .m{margin-top:0}
+html[data-week-overview] .les.past{opacity:.85}
 @supports not (zoom:1){html{font-size:calc(14px * var(--sc))}}
 html,body{max-width:100%;overflow-x:clip;overflow-anchor:none}
 body{margin:0;font:1rem/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
@@ -2103,7 +2108,6 @@ h1 .other{font-size:.7em;font-weight:500;color:var(--muted)}
 #zsheet{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;max-width:380px}#zsheet .zc{flex:1 1 210px}#zsheet .zl{flex:none;margin:0;gap:10px}
 html.wide #zsheet{max-width:none}
 .cl{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}.cl>span{display:block;font-size:.88rem;color:var(--muted);margin-bottom:6px}
-.col-note{margin:5px 0 0;color:var(--muted);font-size:.82rem}
 .colseg{display:flex}.colseg button{flex:1 1 0;min-width:0;padding:0 6px}html.wide #zsheet .zc{flex:0 0 220px}html.wide .zc .ib{width:34px;height:34px}
 /* полоска недели (режим «День») */
 .strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:6px}
@@ -2259,7 +2263,7 @@ html.wide main{padding:14px 16px 40px}
 </style></head><body>
 <header class="bar" id="bar">
   <div class="r r1"><h1>Расписание __GROUP__<span id="other" class="other" hidden> · чужое</span></h1>
-    <div class="seg" id="view"><button data-v="day">День</button><button data-v="week">Неделя</button><button data-v="month">Месяц</button><button data-v="list">Список</button></div>
+    <div class="seg" id="view"><button data-v="day">День</button><button data-v="week">Неделя</button><button data-v="overview">Вся неделя</button><button data-v="month">Месяц</button><button data-v="list">Список</button></div>
   </div>
   <div class="r r2">
     <button class="ib" id="prev" aria-label="Назад"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
@@ -2269,7 +2273,7 @@ html.wide main{padding:14px 16px 40px}
     <button class="ib" id="zbtn" aria-label="Размер текста и колонки" aria-expanded="false" title="Размер текста и колонки"><span class="aa">A<small>A</small></span></button>
     <button class="ib" id="fbtn" aria-label="Фильтры и настройки" aria-expanded="false" title="Фильтры и настройки"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/></svg><span class="fdot" id="fdot" hidden></span></button>
   </div>
-  <div class="pop" id="vmenu" hidden><button data-v="day">День</button><button data-v="week">Неделя</button><button data-v="month">Месяц</button><button data-v="list">Список</button></div>
+  <div class="pop" id="vmenu" hidden><button data-v="day">День</button><button data-v="week">Неделя</button><button data-v="overview">Вся неделя</button><button data-v="month">Месяц</button><button data-v="list">Список</button></div>
   <div class="pop" id="zpop" hidden></div>
   <div class="strip" id="strip" hidden></div>
   <div class="fscrim" id="fscrim"></div>
@@ -2283,7 +2287,7 @@ html.wide main{padding:14px 16px 40px}
     <div class="fg"><label>Поиск (показывает все подходящие пары списком)</label><input type="search" id="q" placeholder="Предмет, преподаватель, аудитория"></div>
     <div class="fg"><label>Типы занятий (нажмите, чтобы скрыть)</label><div class="chips" id="kinds"></div></div>
     <div class="fg"><label>Размер текста<span class="only-n"> · на телефоне ещё щипком двумя пальцами</span></label><div class="zbox" id="zsheet"></div></div>
-    <div class="fg"><label>Колонки в неделе и в списке</label><div class="seg colseg" id="csheet"></div><p class="col-note" hidden></p></div>
+    <div class="fg"><label>Колонки в неделе и в списке</label><div class="seg colseg" id="csheet"></div></div>
     <div class="fg"><label>Плотность</label><div class="seg" id="dens"><button data-d="roomy">Свободно</button><button data-d="std">Обычно</button><button data-d="dense">Плотно</button></div></div>
     <div class="fg"><label>Что показывать в паре (нажмите, чтобы скрыть)</label><div class="chips" id="lfields"></div></div>
     <div class="fg" style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn sm" onclick="print()">Печать / PDF</button><button class="btn sm" id="appset" hidden>Источники и обновление…</button></div>
@@ -2327,7 +2331,7 @@ const parse = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y
 const mondayOf = d => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); x.setHours(0,0,0,0); return x; };
 const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const ru = s => s.split("-").reverse().join(".");
-const VIEWS = ["day", "week", "month", "list"];
+const VIEWS = ["day", "week", "overview", "month", "list"];
 /* «Авто»: на узком экране (телефон) — день, на широком — неделя; выбранный вручную вид запоминается */
 const WIDE = matchMedia("(min-width:720px) and (min-height:520px)");
 const FIT_COLUMNS = matchMedia("(max-width:719px), (pointer:coarse) and (max-width:960px)");
@@ -2341,13 +2345,11 @@ root.style.setProperty("--sc", scale);
 /* «Вид»: плотность, цвет меток и какие поля показывать в паре. Те же ключи localStorage, что у приложения (там — окно «Вид»), так что выбор общий */
 const LF = [["end", "Время окончания"], ["type", "Тип занятия"], ["room", "Аудитория"], ["teacher", "Преподаватель"], ["stream", "Поток и подгруппа"], ["note", "Примечания"], ["color", "Цвет меток"]];
 const lfKey = f => f === "color" ? "rs_color" : "rs_f_" + f;
-/* Выбор сохраняется отдельно: на узком экране это максимум, который можно показать при данном масштабе. */
+/* Указанное число колонок используется напрямую. На узком экране подстраивается только «Авто». */
 const COLS = ["auto", "1", "2", "3", "4"], goodCols = v => COLS.includes(String(v)) ? String(v) : "auto";
 function fittedCols(preferred, width, zoom, fit){
-  if (!fit) return preferred;
-  // 145px до масштабирования оставляют место для времени пары и длинных названий.
-  const available = Math.max(1, Math.floor((width / zoom - 16) / 145));
-  return String(Math.min(preferred === "auto" ? 2 : Number(preferred), available));
+  if (preferred !== "auto" || !fit) return preferred;
+  return width / zoom >= 306 ? "2" : "1";
 }
 let preferredCols = goodCols(LS.get("rs_cols", "auto"));
 function applyLook(){
@@ -2356,7 +2358,8 @@ function applyLook(){
   LF.forEach(([f]) => root.classList.toggle(f === "color" ? "no-color" : "hf-" + f, LS.get(lfKey(f), "1") === "0"));
 }
 applyLook();
-const eff = () => printing ? "week" : q ? "list" : (view || (WIDE.matches ? "week" : "day"));
+const weekOverview = () => !printing && !q && view === "overview";
+const eff = () => printing ? "week" : q ? "list" : weekOverview() ? "week" : (view || (WIDE.matches ? "week" : "day"));
 let kinds = new Set(JSON.parse(LS.get("rs_kinds", "[]")));
 const hasMe = L.some(l => (l.src || []).includes("timetable")), hasGroup = L.some(l => (l.src || []).some(s => s !== "timetable"));
 const weekKey = day => iso(mondayOf(parse(day)));
@@ -2434,7 +2437,7 @@ function renderDay(){
 }
 function renderWeek(){
   const m = mondayOf(cur); let html = (iso(m) <= iso(today) && iso(today) <= iso(add(m, 6)) ? nowBanner() : "") + '<div class="days">', any = false;
-  for (let i = 0; i < 7; i++) { const d = add(m, i), n = on(iso(d)).length; if (n) any = true; if (!n && i > 4) continue; html += dayCard(d); }
+  for (let i = 0; i < 7; i++) { const d = add(m, i), n = on(iso(d)).length; if (n) any = true; if (!n && i > 4 && !weekOverview()) continue; html += dayCard(d); }
   if (!any) { const n = nextAfter(iso(add(m, 6))); html += `<div class="none" style="grid-column:1/-1">На этой неделе пар нет${n ? `<br><button class="btn" data-jump="${n.date}">Ближайшая: ${parse(n.date).getDate()} ${MN[parse(n.date).getMonth()]}, ${esc(n.start)}</button>` : ""}</div>`; }
   return html + "</div>";
 }
@@ -2487,21 +2490,36 @@ function stripHTML(){
 function renderBar(){
   const v = eff(), [a, b] = titleOf();
   $("ttl").innerHTML = `<b><span>${esc(a)}</span></b><small>${esc(b)}</small>`;
-  document.querySelectorAll("#view button,#vmenu button").forEach(x => x.classList.toggle("on", x.dataset.v === v));
+  document.querySelectorAll("#view button,#vmenu button").forEach(x => x.classList.toggle("on", x.dataset.v === (weekOverview() ? "overview" : v)));
   $("twn").textContent = today.getDate();
   const t0 = iso(today); $("tw").classList.toggle("at", v === "day" ? iso(cur) === t0 : v === "week" ? iso(mondayOf(cur)) === iso(mondayOf(today)) : v === "month" ? (cur.getFullYear() === today.getFullYear() && cur.getMonth() === today.getMonth()) : false);
   $("prev").hidden = $("next").hidden = v === "list";
   const st = $("strip"); st.hidden = v !== "day"; if (v === "day") st.innerHTML = stripHTML();
   $("fdot").hidden = !filtersActive();
 }
+function fitWeek(){
+  const overview = weekOverview();
+  root.toggleAttribute("data-week-overview", overview);
+  if (!overview) return;
+  const main = $("main");
+  const width = root.clientWidth;
+  const availableHeight = innerHeight - document.querySelector(".bar").offsetHeight - 4;
+  if (!width || availableHeight <= 0) return;
+  root.style.setProperty("--week-width", Math.max(width, 24 + 180 * Number(root.dataset.cols)) + "px");
+  // offsetHeight возвращает размер блока до применения zoom.
+  const factor = Math.min(1, width / main.offsetWidth, availableHeight / main.offsetHeight);
+  root.style.setProperty("--week-fit", Math.max(0.13, factor));
+}
 function render(dir = 0){
   nowT = new Date().toTimeString().slice(0, 5);
   const m = $("main");
-  if (!L.length) { m.innerHTML = `<div class="empty-all">Расписание пока не сохранено.</div>`; renderBar(); return; }
+  if (!L.length) { m.innerHTML = `<div class="empty-all">Расписание пока не сохранено.</div>`; renderBar(); colsUi(); return; }
   const v = eff();
   m.innerHTML = v === "month" ? renderMonth() : v === "list" ? renderList() : v === "day" ? renderDay() : renderWeek();
   renderBar();
-  if (dir) { m.className = ""; void m.offsetWidth; m.className = "go-" + dir; }
+  colsUi();
+  if (weekOverview()) m.className = "";
+  else if (dir) { m.className = ""; void m.offsetWidth; m.className = "go-" + dir; }
 }
 function step(dir){
   const v = eff(); if (v === "list") return;
@@ -2546,12 +2564,13 @@ segs("smode", "m", smode, m => { smode = m; LS.set("rs_smode", m); render(); });
 const ZOOM_HTML = `<div class="zc"><button class="ib" data-zs="-1" aria-label="Мельче"><span class="aa">A</span></button><input type="range" class="zr" min="${SC_MIN * 100}" max="${SC_MAX * 100}" step="1" aria-label="Размер текста"><button class="ib" data-zs="1" aria-label="Крупнее"><span class="aa">A</span></button></div>` +
   `<div class="zl"><span class="zv"></span><button class="btn sm" data-zs="0">Сбросить</button></div>`;
 const COLS_BTNS = COLS.map(c => `<button data-c="${c}">${c === "auto" ? "Авто" : c}</button>`).join("");
-$("zpop").innerHTML = ZOOM_HTML + `<div class="cl"><span>Колонки · неделя и список</span><div class="seg colseg">${COLS_BTNS}</div><p class="col-note" hidden></p></div>`;
+$("zpop").innerHTML = ZOOM_HTML + `<div class="cl"><span>Колонки · неделя и список</span><div class="seg colseg">${COLS_BTNS}</div></div>`;
 $("zsheet").innerHTML = ZOOM_HTML; $("csheet").innerHTML = COLS_BTNS;
 function colsUi(){
-  const fit = FIT_COLUMNS.matches && !printing;
+  const overview = weekOverview();
+  const fit = FIT_COLUMNS.matches && !printing && !overview;
   const width = root.clientWidth;
-  const actual = fittedCols(preferredCols, width, scale, fit);
+  const actual = overview && preferredCols === "auto" ? "4" : fittedCols(preferredCols, width, scale, fit);
   root.toggleAttribute("data-stack-time", fit && width / scale < 255);
   if (root.dataset.cols !== actual) root.dataset.cols = actual;
   document.querySelectorAll(".colseg button").forEach(b => {
@@ -2559,11 +2578,7 @@ function colsUi(){
     b.classList.toggle("on", selected);
     b.setAttribute("aria-pressed", String(selected));
   });
-  const limited = preferredCols !== "auto" && actual !== preferredCols;
-  document.querySelectorAll(".col-note").forEach(note => {
-    note.hidden = !limited;
-    note.textContent = limited ? (actual === "1" ? "На этом экране сейчас одна колонка." : "На этом экране сейчас колонок: " + actual + ".") : "";
-  });
+  fitWeek();
 }
 document.addEventListener("click", e => { const b = e.target.closest(".colseg button"); if (!b) return; preferredCols = goodCols(b.dataset.c); LS.set("rs_cols", preferredCols); colsUi(); });
 const zoomUi = () => {
@@ -2580,7 +2595,7 @@ document.addEventListener("click", e => { const b = e.target.closest("[data-zs]"
 let pz = null;      // щипок: пока два пальца на экране
 const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 document.addEventListener("touchstart", e => {
-  if (e.touches.length !== 2 || e.target.closest(".pop,.fpanel")) { if (e.touches.length > 2) pz = null; return; }
+  if (weekOverview() || e.touches.length !== 2 || e.target.closest(".pop,.fpanel")) { if (e.touches.length > 2) pz = null; return; }
   const t = e.touches, my = (t[0].clientY + t[1].clientY) / 2, el = document.elementFromPoint((t[0].clientX + t[1].clientX) / 2, my);
   const a = el && el.closest("main") ? (el.closest(".les,.cell,.day,.dayh,.now,.none,.legend") || el.closest("main > *")) : null;   // за что «держимся», чтобы то, что под пальцами, осталось на месте
   pz = {d0: tdist(t), s0: scale, my, a, off: a ? my - a.getBoundingClientRect().top : 0, raf: 0, z: scale};
@@ -2638,7 +2653,7 @@ document.addEventListener("keydown", e => { if (e.target.closest("input,select,t
   if (e.key === "ArrowLeft") step(-1); else if (e.key === "ArrowRight") step(1); });
 /* экран повернули / окно изменили — перестраиваем; приложение вернулось на экран или прошла минута — обновляем «сейчас» */
 const sync = () => { root.classList.toggle("wide", WIDE.matches); $("ttl").disabled = WIDE.matches; popClose(); };
-addEventListener("resize", () => { colsUi(); if (L.length) renderBar(); });
+addEventListener("resize", () => { if (L.length) renderBar(); colsUi(); });
 sync(); (WIDE.addEventListener ? WIDE.addEventListener("change", () => { sync(); render(); }) : WIDE.addListener(() => { sync(); render(); }));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
 setInterval(() => { if (!document.hidden && new Date().toTimeString().slice(0, 5) !== nowT) render(); }, 30000);
