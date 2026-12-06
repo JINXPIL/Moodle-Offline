@@ -21,7 +21,7 @@ script = V.split('<script>\n"use strict";', 1)[1].rsplit("</script>", 1)[0]
 
 check("1. rs_cols — общий ключ просмотрщика (не по группам)", re.search(r"SHARED = \[[^\]]*\"rs_cols\"", script) is not None)
 check("2. значения: авто и 1–4, остальное сводится к «авто»", 'const COLS = ["auto", "1", "2", "3", "4"]' in script and 'COLS.includes(String(v)) ? String(v) : "auto"' in script)
-check("3. применяется на <html> как data-cols (в applyLook, значит и по сообщению из окна программы)", re.search(r"function applyLook\(\)\{\s*root\.dataset\.cols = goodCols\(LS\.get\(\"rs_cols\", \"auto\"\)\)", script) is not None)
+check("3. сетка использует число колонок, рассчитанное по ширине и масштабу", "fittedCols(preferredCols, width, scale, fit)" in script and "root.dataset.cols = actual" in script)
 for n in (1, 2, 3, 4):
     check(f"4. для {n} колонок есть правило сетки", f'html[data-cols="{n}"] .days{{grid-template-columns:' in css)
 check("5. «авто» не трогает прежнюю сетку (правил для data-cols=auto нет)", 'data-cols="auto"' not in css)
@@ -47,7 +47,7 @@ check("11б. узкий экран: поля у страницы и зазор �
 check("12. кегль зависит от числа колонок (--cf), а не фиксирован", all(f'html[data-cols="{n}"]{{--cf:' in css for n in (2, 3, 4)))
 check("13. кнопки «Авто / 1 / 2 / 3 / 4» — в окошке «Аа» и в листе фильтров (одни и те же, переключаются вместе)",
       'id="csheet"' in V and "colseg" in script and 'class="seg colseg"' in script and "colsUi()" in script)
-check("14. выбор пишется в localStorage сразу и подсвечивается во всех группах кнопок", 'LS.set("rs_cols", root.dataset.cols)' in script and 'b.classList.toggle("on", b.dataset.c === root.dataset.cols)' in script)
+check("14. сохраняется выбранное число, а не временное ограничение по ширине", 'LS.set("rs_cols", preferredCols)' in script and 'b.dataset.c === preferredCols' in script)
 check("15. подсветка обновляется и при изменении из окна программы (lookUi → zoomUi → colsUi)", re.search(r"const zoomUi = \(\) => \{\s*colsUi\(\);", script) is not None)
 check("16. окно программы: пункт «Колонок в неделе и списке» с тем же ключом rs_cols", 'k: "cols", t: "Колонок в неделе и списке", ls: "rs_cols"' in APP)
 check("17. скобки в CSS просмотрщика сбалансированы", css.count("{") == css.count("}"), (css.count("{"), css.count("}")))
@@ -68,6 +68,13 @@ if node:
     r = subprocess.run([node, str(tmp / "probe.js")], capture_output=True, text=True)
     got = json.loads(r.stdout.strip() or "[]")
     check("20. goodCols: авто и 1–4 как есть (и числом), всё прочее — «авто»", got == ["auto", "1", "2", "4", "auto", "auto", "auto", "auto", "auto"], got)
+    fit = re.search(r"function fittedCols\([^\n]*\n[^}]+\}", script).group(0)
+    fit_cases = [["4", 320, 1, True], ["4", 360, 1.8, True], ["4", 390, 0.8, True],
+                 ["2", 900, 1, True], ["4", 1280, 1.8, False], ["auto", 1280, 1, False]]
+    r = subprocess.run([node, "-e", fit + f"console.log(JSON.stringify({json.dumps(fit_cases)}.map(x => fittedCols(...x))));"],
+                       capture_output=True, text=True)
+    check("20а. сетка на телефоне сужается при увеличении текста; ПК сохраняет выбранную раскладку",
+          r.returncode == 0 and json.loads(r.stdout) == ["2", "1", "3", "2", "4", "auto"], r.stdout or r.stderr)
     fn2 = re.search(r"const TYPE_SHORT = .*?const shortName = .*?\}\)\.join\(\", \"\);", script, re.S).group(0)
     probe2 = fn2 + """
 console.log(JSON.stringify([
