@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta id="appViewport" name="viewport" content="width=device-width, initial-scale=1">
 <title>Moodle Offline</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fde'/%3E%3Cpath d='M9 21l7-11 7 11' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
@@ -1755,9 +1755,13 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </section>
   <p class="err hidden" id="accountsError" role="alert"></p>
 </dialog>
+<button class="btn hidden" id="phoneLayoutExit" style="position:fixed;right:16px;bottom:16px;z-index:90;min-height:84px;font-size:26px">Мобильный вид</button>
 <div class="modal hidden" id="setModal"><div class="modal-box rules-box setbox">
   <header><b>Настройки</b><button class="btn" id="setClose">Закрыть</button></header>
   <div class="rules-body setbody" id="setBody">
+          <div class="panel hidden" id="phoneLayoutPanel">
+            <label class="row"><span class="lbl">Вид как на ПК<small>Широкая раскладка во всех разделах телефона</small></span><span class="sw-t"><input type="checkbox" id="phoneLayout"><span></span></span></label>
+          </div>
           <div class="panel">
             <h3>Как сохранять</h3>
             <div class="mode" id="modeBox">
@@ -2249,6 +2253,26 @@ addEventListener("storage", e => { if (e.storageArea !== localStorage) return; i
 addEventListener("pagehide", uiFlush);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") uiFlush(); });
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const phoneLayoutAvailable = matchMedia("(pointer:coarse)").matches && screen.width < 1024;
+function applyPhoneLayout(){
+  let desktop = false;
+  try { desktop = phoneLayoutAvailable && localStorage.getItem("mo_phone_desktop") === "1"; } catch (e) {}
+  const viewport = $("#appViewport");
+  const content = desktop ? "width=1100" : "width=device-width, initial-scale=1";
+  if (viewport.content !== content) viewport.content = content;
+  $("#phoneLayoutPanel").classList.toggle("hidden", !phoneLayoutAvailable);
+  $("#phoneLayout").checked = desktop;
+  $("#phoneLayoutExit").classList.toggle("hidden", !desktop);
+}
+$("#phoneLayout").onchange = e => {
+  localStorage.setItem("mo_phone_desktop", e.target.checked ? "1" : "0");
+  applyPhoneLayout();
+};
+$("#phoneLayoutExit").onclick = () => {
+  localStorage.setItem("mo_phone_desktop", "0");
+  applyPhoneLayout();
+};
+applyPhoneLayout();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let ANDROID = false;   // окно открыто в браузере телефона (программа работает в Termux)
 const IS_APK = () => !!(S && S.android_info && S.android_info.kind === "apk");   // окно внутри приложения .apk (а не в браузере с Termux)
