@@ -4356,7 +4356,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/geo":
             return self._send(200, self.app.check_geo())
-        if p == "/api/course/collection":
+        if p in ("/api/course/collection", "/api/course/collection/preview"):
             out = Path(self.app.settings.get("out_dir") or self.app.default_out).resolve()
             rel = b.get("dir")
             if not isinstance(rel, str) or not rel:
@@ -4365,8 +4365,14 @@ class Handler(BaseHTTPRequestHandler):
                 course_dir = (out / rel).resolve()
                 if course_dir == out or not inside(out, course_dir):
                     return self._send(400, {"ok": False, "error": "Папка курса находится вне папки материалов."})
-                result = mo.export_course_collection(course_dir)
-                result["path"] = result["path"].relative_to(out).as_posix()
+                if p.endswith("/preview"):
+                    result = mo.preview_course_collection(course_dir)
+                else:
+                    revision = b.get("revision")
+                    if not isinstance(revision, str) or not revision:
+                        return self._send(400, {"ok": False, "error": "Сначала откройте предпросмотр."})
+                    result = mo.export_course_collection(course_dir, revision)
+                    result["path"] = result["path"].relative_to(out).as_posix()
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return self._send(200, {"ok": False, "error": str(exc)})
             return self._send(200, {"ok": True, **result})

@@ -4364,8 +4364,8 @@ def write_course_json(course: Course, layout: Layout):
     write_text_atomic(layout.course_dir / ".course.json", json.dumps(data, ensure_ascii=False, indent=1))
 
 
-def export_course_collection(course_dir: Path) -> dict:
-    """Снимок скачанных файлов по типам с названиями разделов Moodle."""
+def _course_collection_plan(course_dir: Path):
+    """Единый план для предпросмотра и выгрузки."""
     course_dir = course_dir.resolve()
     index = (course_dir / ".course.json").resolve()
     if index.parent != course_dir or not index.is_file():
@@ -4376,57 +4376,92 @@ def export_course_collection(course_dir: Path) -> dict:
     collections = course_dir / search.COURSE_COLLECTIONS
     if collections.resolve() != collections:
         raise ValueError("Папка подборок должна находиться внутри папки курса.")
+    counts, missing, total_bytes = {}, 0, 0
+    seen, names, files = set(), set(), []
+    for section in course.get("sections", []):
+        label = str(section.get("name") or "Без названия")
+        prefix = f"{section.get('number', 0)}".zfill(2) + ". " + safe_name(label, 45)
+        for item in section.get("items", []):
+            kind = item.get("kind")
+            if kind not in KINDS:
+                kind = "Прочее"
+            for record in item.get("files", []):
+                rel = record.get("path")
+                if not rel:
+                    continue
+                source = (course_dir / rel).resolve()
+                if not source.is_relative_to(course_dir) or source.is_relative_to(collections) or not source.is_file():
+                    missing += 1
+                    continue
+                key = (prefix, kind, source)
+                if key in seen:
+                    continue
+                try:
+                    stat = os.stat(fsp(source))
+                except FileNotFoundError:
+                    missing += 1
+                    continue
+                seen.add(key)
+                stem, ext = split_ext(source.name)
+                base = prefix + " — " + safe_name(stem, 60)
+                filename = base + ext
+                counter = 2
+                while (kind, filename.casefold()) in names:
+                    filename = f"{base} ({counter}){ext}"
+                    counter += 1
+                names.add((kind, filename.casefold()))
+                counts[kind] = counts.get(kind, 0) + 1
+                total_bytes += stat.st_size
+                files.append({"source": source, "kind": kind, "filename": filename, "section": label,
+                              "title": item.get("name") or source.name, "size": stat.st_size, "mtime": stat.st_mtime_ns})
+
+    title = str(course.get("fullname") or course_dir.name)
+    identity = [(str(f["source"]), f["kind"], f["filename"], f["section"], f["title"], f["size"], f["mtime"]) for f in files]
+    revision = hashlib.sha256(json.dumps([title, missing, identity], ensure_ascii=False).encode("utf-8")).hexdigest()
+    info = {"title": title, "folder": collections.name, "counts": counts, "missing": missing,
+            "size": total_bytes, "revision": revision}
+    return collections, files, info
+
+
+def preview_course_collection(course_dir: Path) -> dict:
+    _, files, info = _course_collection_plan(course_dir)
+    info["folders"] = {kind: [] for kind in KINDS if kind in info["counts"]}
+    for f in files:
+        info["folders"][f["kind"]].append({key: f[key] for key in ("filename", "section", "title", "size")})
+    return info
+
+
+def export_course_collection(course_dir: Path, revision: str | None = None) -> dict:
+    """Снимок скачанных файлов по типам с названиями разделов Moodle."""
+    collections, files, info = _course_collection_plan(course_dir)
+    if revision is not None and revision != info["revision"]:
+        raise ValueError("Материалы курса изменились. Обновите предпросмотр перед сборкой.")
+    if not files:
+        raise ValueError("В сохранённом курсе нет доступных файлов для подборки.")
     fmkdir(collections)
-    counts, missing = {}, 0
-    lines = [str(course.get("fullname") or course_dir.name), "",
-             "Разделы указаны как в Moodle. Типы взяты из сохранённой структуры курса.",
+    lines = [info["title"], "", "Разделы указаны как в Moodle. Типы взяты из сохранённой структуры курса.",
              "HTML-страницы со связанными файлами полностью открываются из папки исходного курса.", ""]
-    seen, names = set(), set()
     with tempfile.TemporaryDirectory(prefix=".сборка-", dir=fsp(collections)) as staging:
         payload = Path(staging) / "files"
-        for section in course.get("sections", []):
-            label = str(section.get("name") or "Без названия")
-            prefix = f"{section.get('number', 0)}".zfill(2) + ". " + safe_name(label, 45)
-            for item in section.get("items", []):
-                kind = item.get("kind")
-                if kind not in KINDS:
-                    kind = "Прочее"
-                for record in item.get("files", []):
-                    rel = record.get("path")
-                    if not rel:
-                        continue
-                    source = (course_dir / rel).resolve()
-                    if not source.is_relative_to(course_dir) or source.is_relative_to(collections) or not source.is_file():
-                        missing += 1
-                        continue
-                    key = (prefix, kind, source)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    stem, ext = split_ext(source.name)
-                    base = prefix + " — " + safe_name(stem, 60)
-                    filename = base + ext
-                    counter = 2
-                    while (kind, filename.casefold()) in names:
-                        filename = f"{base} ({counter}){ext}"
-                        counter += 1
-                    folder = payload / kind
-                    fmkdir(folder)
-                    try:
-                        shutil.copy2(fsp(source), fsp(folder / filename))
-                    except FileNotFoundError:
-                        missing += 1
-                        continue
-                    names.add((kind, filename.casefold()))
-                    counts[kind] = counts.get(kind, 0) + 1
-                    lines.append(f"{kind}/{filename} — раздел «{label}», материал «{item.get('name') or source.name}»")
-        if not counts:
-            raise ValueError("В сохранённом курсе нет доступных файлов для подборки.")
+        for kind in info["counts"]:
+            fmkdir(payload / kind)
+        for f in files:
+            source, kind, filename = f["source"], f["kind"], f["filename"]
+            if not source.resolve().is_relative_to(collections.parent):
+                raise ValueError("Путь к материалу изменился. Обновите предпросмотр.")
+            try:
+                shutil.copy2(fsp(source), fsp(payload / kind / filename))
+                stat = os.stat(fsp(source))
+            except FileNotFoundError:
+                raise ValueError("Один из файлов исчез. Обновите предпросмотр.") from None
+            if (stat.st_size, stat.st_mtime_ns) != (f["size"], f["mtime"]):
+                raise ValueError("Материалы курса изменились. Обновите предпросмотр перед сборкой.")
+            lines.append(f"{kind}/{filename} — раздел «{f['section']}», материал «{f['title']}»")
         write_text_atomic(payload / "Список материалов.txt", "\n".join(lines) + "\n")
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         dest = collections / (stamp + "_" + Path(staging).name.rsplit("-", 1)[-1])
         os.rename(fsp(payload), fsp(dest))
-    return {"path": dest, "counts": counts, "missing": missing}
+    return {"path": dest, "counts": info["counts"], "missing": info["missing"]}
 
 
 def adopt_courses(out: Path) -> list:

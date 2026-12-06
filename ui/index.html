@@ -59,8 +59,13 @@ svg{flex:none}
 .avatar{width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--accent) 18%,var(--raised));color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px}
 .account-trigger{display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:inherit;cursor:pointer;text-align:left}
 #accountsDialog{width:min(540px,calc(100vw - 24px));max-height:85dvh;border:1px solid var(--line);border-radius:16px;background:var(--surface-solid);color:var(--text);padding:16px}
-#accountsDialog::backdrop,#courseLayoutDialog::backdrop{background:#0008}
-#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
+#accountsDialog::backdrop,#courseLayoutDialog::backdrop,#cvCollectionDialog::backdrop{background:#0008}
+#cvCollectionTree{overflow-wrap:anywhere}
+#cvCollectionTree details{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:8px}
+#cvCollectionTree summary{cursor:pointer;font-weight:650}
+#cvCollectionTree ul{padding-inline-start:20px;margin-block:8px 0}
+#cvCollectionTree li+li{margin-top:5px}
+#cvCollectionDialog,#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
 .cl-controls,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cl-controls .txt{flex:1 1 165px;min-width:0}
 .cl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -1749,6 +1754,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
   </section>
 </div>
+<dialog id="cvCollectionDialog" aria-labelledby="cvCollectionTitle">
+  <div class="account-head"><h2 id="cvCollectionTitle">Предпросмотр подборки</h2><button class="btn" id="cvCollectionClose">Закрыть</button></div>
+  <div id="cvCollectionTree"></div>
+  <div class="hint" id="cvCollectionStatus" role="status"></div>
+  <div class="account-actions"><button class="btn" id="cvCollectionRefresh">Обновить предпросмотр</button><button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button></div>
+</dialog>
 <dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
   <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose">Готово</button></div>
   <div class="cl-controls">
@@ -3773,6 +3784,7 @@ document.addEventListener("fullscreenchange", updatePreviewFullscreen);
 $("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
+  if (cvCollectionDialog.open) { if (!cvCollectionBusy) cvCollectionDialog.close(); return true; }
   if (courseLayoutDialog.open) { courseLayoutDialog.close(); return true; }
   if (accountsDialog.open) { accountsDialog.close(); return true; }
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
@@ -5404,27 +5416,67 @@ function renderCourse(){
 }
 /* свёрнут ли раздел: по умолчанию — как в «Вид → Разделы курса», нажатием на название — вручную (до закрытия курса); при поиске и фильтре показываем всё */
 function cvShut(n){ if (cvQ || cvK) return false; const m = CV && CV.tg; return m && m.has(String(n)) ? m.get(String(n)) : vGet("course", "sections") === "shut"; }
+const cvCollectionDialog = $("#cvCollectionDialog");
+const cvCollectionApply = $("#cvCollectionApply");
+const cvCollectionStatus = $("#cvCollectionStatus");
+let cvCollectionDir = "", cvCollectionRevision = "", cvCollectionBusy = false;
+function collectionBusy(busy){
+  cvCollectionBusy = busy;
+  $("#cvCollectionRefresh").disabled = $("#cvCollectionClose").disabled = busy;
+  cvCollectionApply.disabled = busy || !cvCollectionRevision;
+}
+async function loadCollectionPreview(){
+  cvCollectionRevision = "";
+  collectionBusy(true);
+  $("#cvCollectionTree").textContent = "";
+  cvCollectionStatus.textContent = "Проверяю скачанные файлы…";
+  try {
+    const data = await api("/api/course/collection/preview", {dir: cvCollectionDir});
+    if (!data.ok) throw new Error(data.error || "Предпросмотр недоступен.");
+    const folders = Object.entries(data.folders);
+    const count = Object.values(data.counts).reduce((n, k) => n + k, 0);
+    $("#cvCollectionTree").innerHTML = `<p><b>${esc(data.title)}</b> · ${count} файлов · ${hsize(data.size)}</p>
+      <p class="hint">В «${esc(data.folder)}» появится новая папка. Файлы в папках по неделям сохранятся.</p>`
+      + folders.map(([kind, files], i) => `<details${i === 0 ? " open" : ""}><summary>${esc(kind)} · ${files.length}</summary>
+        <ul>${files.map(f => `<li>${esc(f.filename)}</li>`).join("")}</ul></details>`).join("")
+      + (count ? '<p class="hint">Также появится «Список материалов.txt» с полными названиями разделов Moodle.</p>' : "");
+    cvCollectionRevision = count ? data.revision : "";
+    cvCollectionStatus.textContent = [count ? "" : "В курсе пока нет скачанных файлов.",
+      data.missing ? `Отсутствуют на диске: ${data.missing}.` : ""].filter(Boolean).join(" ");
+  } catch (e) {
+    cvCollectionStatus.textContent = e.message || "Не удалось показать предпросмотр.";
+  } finally {
+    collectionBusy(false);
+  }
+}
+$("#cvCollectionRefresh").onclick = loadCollectionPreview;
+$("#cvCollectionClose").onclick = () => cvCollectionDialog.close();
+cvCollectionDialog.addEventListener("cancel", e => { if (cvCollectionBusy) e.preventDefault(); });
+cvCollectionApply.onclick = async () => {
+  if (!cvCollectionRevision || cvCollectionBusy) return;
+  collectionBusy(true);
+  cvCollectionStatus.textContent = "Собираю файлы…";
+  try {
+    const result = await api("/api/course/collection", {dir: cvCollectionDir, revision: cvCollectionRevision});
+    if (!result.ok) throw new Error(result.error || "Не удалось собрать файлы.");
+    const opened = await api("/api/open", {path: result.path}).catch(() => null);
+    cvCollectionDialog.close();
+    toast(opened?.ok ? "Подборка готова." : `Подборка готова · ${result.path}`, "ok");
+  } catch (e) {
+    cvCollectionRevision = "";
+    cvCollectionStatus.textContent = e.message || "Не удалось собрать файлы.";
+  } finally {
+    collectionBusy(false);
+  }
+};
 function bindCV(){
   const {c, d} = CV, on = (id, f) => { const b = $("#" + id); if (b) b.onclick = f; };
   on("cvBack", closeCourse); on("cvSite", () => openUrl(d.url || c.url));
   on("cvGrades", () => { try { rdOpen(new URL(d.url || c.url).origin + "/grade/report/user/index.php?id=" + c.id, "Оценки: " + (d.fullname || c.fullname)); } catch (e) {} }); on("cvDir", () => api("/api/open", {path: d.dir}));
-  on("cvCollection", async () => {
-    const button = $("#cvCollection");
-    button.disabled = true;
-    button.textContent = "Собираю файлы…";
-    try {
-      const r = await api("/api/course/collection", {dir: d.dir});
-      if (!r.ok) throw new Error(r.error || "Не удалось собрать файлы.");
-      const count = Object.values(r.counts).reduce((total, n) => total + n, 0);
-      const note = r.missing ? ` · не найдено файлов: ${r.missing}` : "";
-      const opened = await api("/api/open", {path: r.path}).catch(() => null);
-      toast(`Подборка готова · файлов: ${count}${note}` + (opened?.ok ? "" : ` · ${r.path}`), "ok");
-    } catch (e) {
-      toast(e.message || "Не удалось собрать файлы.", "bad");
-    } finally {
-      button.disabled = false;
-      button.textContent = "Собрать по типам";
-    }
+  on("cvCollection", () => {
+    cvCollectionDir = d.dir;
+    cvCollectionDialog.showModal();
+    loadCollectionPreview();
   });
   on("cvLive", () => openCourse(c.id, true));
   on("cvAi", () => openAi({tab: "ask", q: "", course: (d.dir || "").split("/")[0], bind: {course: c.id, course_name: d.fullname || c.fullname || ""}}));
