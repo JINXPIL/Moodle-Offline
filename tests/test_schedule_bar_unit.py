@@ -40,8 +40,10 @@ check("8. масштаб — zoom у содержимого, а не у всей
       "main,footer{zoom:var(--sc)}" in css and "@supports not (zoom:1)" in css and "html{font-size:14px" in css and "font-size:calc(14px * var(--sc))" in css.split("@supports not (zoom:1)", 1)[1].split("}", 1)[0])
 check("9. допустимый масштаб — любое число 0,8–1,8; четырёх готовых значений в коде больше нет",
       "const SC_MIN = 0.8, SC_MAX = 1.8" in script and "[0.9, 1, 1.15, 1.3]" not in script and script.count("goodScale(LS.get(") == 2)
-m = re.search(r"const setScale = (.*?)\n", script)
-check("10. смена масштаба не перестраивает список (меняется только --sc)", bool(m) and "render(" not in m.group(1) and '--sc' in m.group(1))
+m = re.search(r"const setScale = (.*?)\n\};", script, re.S)
+check("10. смена масштаба не перестраивает список", bool(m) and "render(" not in m.group(1) and '--sc' in m.group(1))
+check("10а. обзор недели имеет свой масштаб и горизонтальную прокрутку",
+      "overviewZoom" in m.group(1) and '#mainScroll{overflow-x:auto}' in css and 'data-wide-grid' in script)
 check("11. запись в хранилище — при отпускании ползунка и в конце щипка, не на каждый шаг (иначе приложение получает поток событий)",
       "pzEnd" in script and 'addEventListener("change"' in script and "LS.set(\"rs_scale\", String(scale))" in script)
 check("12. масштаб больше не считается «фильтром» (точка на кнопке фильтров)", "scale !== 1" not in script.split("const filtersActive", 1)[1].split("\n", 1)[0])
