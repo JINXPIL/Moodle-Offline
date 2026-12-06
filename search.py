@@ -824,6 +824,9 @@ def _stale(old_status: str, plan: str) -> bool:
     return old_status != plan
 
 
+COURSE_COLLECTIONS = "_Подборки материалов"
+
+
 def scan(out_dir, cfg: dict) -> list[tuple[str, int, int]]:
     """Все файлы материалов: [(путь относительно папки через «/», размер, время изменения)]."""
     skip_courses = {c.casefold() for c in cfg["exclude_courses"]}
@@ -835,7 +838,8 @@ def scan(out_dir, cfg: dict) -> list[tuple[str, int, int]]:
             dns[:] = [d for d in dns if not d.startswith((".", "_")) and d.casefold() not in SKIP_ROOT_DIRS
                       and d.casefold() not in skip_courses]
             continue
-        dns[:] = [d for d in dns if not d.startswith(".")]
+        dns[:] = [d for d in dns if not d.startswith(".")
+                  and ("/" in rel_dir or d.casefold() != COURSE_COLLECTIONS.casefold())]
         if any(f.lower() == "imsmanifest.xml" for f in fns):  # пакет SCORM/IMS: внутри только «движок», не материалы
             dns[:] = []
             continue

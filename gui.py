@@ -4356,6 +4356,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/geo":
             return self._send(200, self.app.check_geo())
+        if p == "/api/course/collection":
+            out = Path(self.app.settings.get("out_dir") or self.app.default_out).resolve()
+            rel = b.get("dir")
+            if not isinstance(rel, str) or not rel:
+                return self._send(400, {"ok": False, "error": "Выберите скачанный курс."})
+            try:
+                course_dir = (out / rel).resolve()
+                if course_dir == out or not inside(out, course_dir):
+                    return self._send(400, {"ok": False, "error": "Папка курса находится вне папки материалов."})
+                result = mo.export_course_collection(course_dir)
+                result["path"] = result["path"].relative_to(out).as_posix()
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                return self._send(200, {"ok": False, "error": str(exc)})
+            return self._send(200, {"ok": True, **result})
         if p == "/api/open":
             out = Path(self.app.settings.get("out_dir") or self.app.default_out)
             rel = b.get("path", "")
