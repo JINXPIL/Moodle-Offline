@@ -2058,11 +2058,14 @@ VIEWER_HTML = r"""<!DOCTYPE html>
 html{font-size:14px;-webkit-text-size-adjust:100%;touch-action:pan-x pan-y}   /* pan-x pan-y: браузер не увеличивает страницу щипком — щипок меняет масштаб расписания (ниже) */
 /* масштаб — только у содержимого: верхняя панель остаётся прежней и не отнимает место у списка (раньше вместе с текстом росла и она) */
 main,footer{zoom:var(--sc)}
+#mainScroll{overflow-x:auto}
+html[data-wide-grid] main{min-width:var(--grid-width)}
 html[data-week-overview] main{width:var(--week-width,720px);max-width:none;zoom:var(--week-fit,1)}
 html[data-week-overview] footer{display:none}
 html[data-week-overview] .days .les{padding-block:3px}
 html[data-week-overview] .days .les .m{margin-top:0}
 html[data-week-overview] .les.past{opacity:.85}
+html[data-week-overview] .les{cursor:pointer}
 @supports not (zoom:1){html{font-size:calc(14px * var(--sc))}}
 html,body{max-width:100%;overflow-x:clip;overflow-anchor:none}
 body{margin:0;font:1rem/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
@@ -2293,7 +2296,7 @@ html.wide main{padding:14px 16px 40px}
     <div class="fg" style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn sm" onclick="print()">Печать / PDF</button><button class="btn sm" id="appset" hidden>Источники и обновление…</button></div>
   </div>
 </header>
-<main id="main"></main>
+<div id="mainScroll"><main id="main"></main></div>
 <footer id="foot"></footer>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -2338,7 +2341,8 @@ const FIT_COLUMNS = matchMedia("(max-width:719px), (pointer:coarse) and (max-wid
 let view = VIEWS.includes(h.get("view")) ? h.get("view") : (VIEWS.includes(LS.get("rs_view", "")) ? LS.get("rs_view", "") : "");
 let sub = LS.get("rs_sub", ""), q = "", showPast = false, printing = false;
 /* масштаб — любое число от 0,8 до 1,8 (раньше четыре готовых значения); старые 0,9 / 1 / 1,15 / 1,3 подходят */
-const SC_MIN = 0.8, SC_MAX = 1.8;
+const SC_MIN = 0.8, SC_MAX = 1.8, OVERVIEW_MAX = 4;
+let overviewZoom = 1, weekFit = 1;
 const goodScale = v => { const z = parseFloat(v); return isFinite(z) ? Math.min(SC_MAX, Math.max(SC_MIN, Math.round(z * 100) / 100)) : 1; };
 let scale = goodScale(LS.get("rs_scale", "1"));
 root.style.setProperty("--sc", scale);
@@ -2506,9 +2510,17 @@ function fitWeek(){
   const availableHeight = innerHeight - document.querySelector(".bar").offsetHeight - 4;
   if (!width || availableHeight <= 0) return;
   root.style.setProperty("--week-width", Math.max(width, 24 + 180 * Number(root.dataset.cols)) + "px");
-  // offsetHeight возвращает размер блока до применения zoom.
-  const factor = Math.min(1, width / main.offsetWidth, availableHeight / main.offsetHeight);
-  root.style.setProperty("--week-fit", Math.max(0.13, factor));
+  // Считаем базу при масштабе 1. После уменьшения переносы строк могут изменить высоту.
+  root.style.setProperty("--week-fit", 1);
+  let factor = Math.min(1, width / main.offsetWidth, availableHeight / main.offsetHeight);
+  for (let pass = 0; pass < 8; pass++) {
+    root.style.setProperty("--week-fit", factor);
+    const height = main.getBoundingClientRect().height;
+    if (height <= availableHeight) break;
+    factor *= (availableHeight - 8) / height;
+  }
+  weekFit = factor;
+  root.style.setProperty("--week-fit", weekFit * overviewZoom);
 }
 function render(dir = 0){
   nowT = new Date().toTimeString().slice(0, 5);
@@ -2532,7 +2544,9 @@ function goDay(id, v){ cur = parse(id); if (v) view = v; q = ""; $("q").value = 
 
 /* ---- события ---- */
 $("main").onclick = e => {
-  const c = e.target.closest("[data-d],[data-open],[data-jump],[data-act]"); if (!c) return;
+  const c = e.target.closest("[data-d],[data-open],[data-jump],[data-act]")
+    || (weekOverview() && e.target.closest(".les")?.closest(".day")?.querySelector("[data-open]"));
+  if (!c) return;
   if (c.dataset.act === "past") { showPast = !showPast; render(); return; }
   if (c.dataset.jump) { goDay(c.dataset.jump); return; }
   if (c.dataset.open) { goDay(c.dataset.open, "day"); return; }
@@ -2547,7 +2561,7 @@ $("fbtn").onclick = () => { popClose(); fToggle(); }; $("fscrim").onclick = $("f
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("fpanel").classList.contains("open")) fToggle(false); });
 const segs = (id, attr, val, cb) => { const el = $(id); el.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset[attr] === val));
   el.onclick = e => { const b = e.target.closest("button"); if (!b) return; el.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); cb(b.dataset[attr]); }; };
-const setView = v => { view = v; LS.set("rs_view", view); q = ""; $("q").value = ""; scrollTo(0, 0); render(); };
+const setView = v => { if (v !== view) { overviewZoom = 1; $("mainScroll").scrollLeft = 0; } view = v; LS.set("rs_view", view); q = ""; $("q").value = ""; scrollTo(0, 0); render(); };
 $("view").onclick = e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); };
 /* всплывающие окошки: вид (нажатие на дату) и размер текста; закрываются нажатием мимо, Esc и открытием листа настроек */
 const popClose = () => { ["vmenu", "zpop"].forEach(id => $(id).hidden = true); $("ttl").setAttribute("aria-expanded", "false"); $("zbtn").setAttribute("aria-expanded", "false"); };
@@ -2562,7 +2576,7 @@ segs("who", "w", who, w => { who = w; LS.set("rs_who", w); render(); });
 segs("smode", "m", smode, m => { smode = m; LS.set("rs_smode", m); render(); });
 /* ---- размер текста: ползунок, «А−/А+» и щипок двумя пальцами; меняется только CSS-переменная, список не перестраивается ---- */
 const ZOOM_HTML = `<div class="zc"><button class="ib" data-zs="-1" aria-label="Мельче"><span class="aa">A</span></button><input type="range" class="zr" min="${SC_MIN * 100}" max="${SC_MAX * 100}" step="1" aria-label="Размер текста"><button class="ib" data-zs="1" aria-label="Крупнее"><span class="aa">A</span></button></div>` +
-  `<div class="zl"><span class="zv"></span><button class="btn sm" data-zs="0">Сбросить</button></div>`;
+  `<div class="zl"><span class="zv"></span><button class="btn sm" data-zs="0">Сбросить</button></div><p class="zoom-hint muted" hidden>Увеличьте щипком или ползунком. Нажмите на день или пару, чтобы открыть день.</p>`;
 const COLS_BTNS = COLS.map(c => `<button data-c="${c}">${c === "auto" ? "Авто" : c}</button>`).join("");
 $("zpop").innerHTML = ZOOM_HTML + `<div class="cl"><span>Колонки · неделя и список</span><div class="seg colseg">${COLS_BTNS}</div></div>`;
 $("zsheet").innerHTML = ZOOM_HTML; $("csheet").innerHTML = COLS_BTNS;
@@ -2571,7 +2585,11 @@ function colsUi(){
   const fit = FIT_COLUMNS.matches && !printing && !overview;
   const width = root.clientWidth;
   const actual = overview && preferredCols === "auto" ? "4" : fittedCols(preferredCols, width, scale, fit);
-  root.toggleAttribute("data-stack-time", fit && width / scale < 255);
+  const grid = eff() === "week" || eff() === "list";
+  const wideGrid = fit && grid && Number(preferredCols) > 1 && scale > 1;
+  root.toggleAttribute("data-wide-grid", wideGrid);
+  if (wideGrid) root.style.setProperty("--grid-width", Math.min(24 + 125 * Number(actual), width / SC_MIN) + "px");
+  root.toggleAttribute("data-stack-time", fit && !wideGrid && width / scale < 255);
   if (root.dataset.cols !== actual) root.dataset.cols = actual;
   document.querySelectorAll(".colseg button").forEach(b => {
     const selected = b.dataset.c === preferredCols;
@@ -2579,37 +2597,78 @@ function colsUi(){
     b.setAttribute("aria-pressed", String(selected));
   });
   fitWeek();
+  zoomControls();
+}
+function zoomControls(){
+  const overview = weekOverview();
+  const max = overview ? OVERVIEW_MAX : SC_MAX;
+  const min = overview ? 1 : SC_MIN;
+  const zoom = overview ? overviewZoom : scale;
+  document.querySelectorAll(".zr").forEach(r => {
+    r.min = min * 100;
+    r.max = max * 100;
+    r.value = Math.round(zoom * 100);
+  });
+  document.querySelectorAll(".zv").forEach(v => v.textContent = Math.round(zoom * 100) + " %");
+  document.querySelectorAll("[data-zs='0']").forEach(b => b.textContent = overview ? "Вписать" : "Сбросить");
+  document.querySelectorAll(".zoom-hint").forEach(h => { h.hidden = !overview; });
+  $("zbtn").classList.toggle("on", zoom !== 1);
 }
 document.addEventListener("click", e => { const b = e.target.closest(".colseg button"); if (!b) return; preferredCols = goodCols(b.dataset.c); LS.set("rs_cols", preferredCols); colsUi(); });
 const zoomUi = () => {
   colsUi();
-  document.querySelectorAll(".zr").forEach(r => r.value = Math.round(scale * 100));
-  document.querySelectorAll(".zv").forEach(v => v.textContent = Math.round(scale * 100) + " %");
-  $("zbtn").classList.toggle("on", scale !== 1);
 };
-const setScale = (z, save) => { const n = goodScale(z); if (n === scale) { zoomUi(); return; } scale = n; root.style.setProperty("--sc", scale); if (save) LS.set("rs_scale", String(scale)); zoomUi(); };
+const currentZoom = () => weekOverview() ? overviewZoom : scale;
+const setScale = (z, save) => {
+  if (weekOverview()) {
+    overviewZoom = Math.min(OVERVIEW_MAX, Math.max(1, z));
+    root.style.setProperty("--week-fit", weekFit * overviewZoom);
+    if (overviewZoom === 1) $("mainScroll").scrollLeft = 0;
+    zoomControls();
+  } else {
+    scale = goodScale(z);
+    root.style.setProperty("--sc", scale);
+    if (save) LS.set("rs_scale", String(scale));
+    zoomUi();
+  }
+};
 document.addEventListener("input", e => { if (e.target.classList && e.target.classList.contains("zr")) setScale(e.target.value / 100, false); });
-document.addEventListener("change", e => { if (e.target.classList && e.target.classList.contains("zr")) LS.set("rs_scale", String(scale)); });
+document.addEventListener("change", e => { if (!weekOverview() && e.target.classList && e.target.classList.contains("zr")) LS.set("rs_scale", String(scale)); });
 document.addEventListener("click", e => { const b = e.target.closest("[data-zs]"); if (!b) return; const d = +b.dataset.zs;
-  setScale(d === 0 ? 1 : Math.round((scale + d * 0.1) * 20) / 20, true); LS.set("rs_scale", String(scale)); });
+  setScale(d === 0 ? 1 : Math.round((currentZoom() + d * (weekOverview() ? .25 : .1)) * 20) / 20, true); });
 let pz = null;      // щипок: пока два пальца на экране
 const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 document.addEventListener("touchstart", e => {
-  if (weekOverview() || e.touches.length !== 2 || e.target.closest(".pop,.fpanel")) { if (e.touches.length > 2) pz = null; return; }
+  if (e.touches.length !== 2 || e.target.closest(".pop,.fpanel")) { if (e.touches.length > 2) pz = null; return; }
   const t = e.touches, my = (t[0].clientY + t[1].clientY) / 2, el = document.elementFromPoint((t[0].clientX + t[1].clientX) / 2, my);
   const a = el && el.closest("main") ? (el.closest(".les,.cell,.day,.dayh,.now,.none,.legend") || el.closest("main > *")) : null;   // за что «держимся», чтобы то, что под пальцами, осталось на месте
-  pz = {d0: tdist(t), s0: scale, my, a, off: a ? my - a.getBoundingClientRect().top : 0, raf: 0, z: scale};
+  const mx = (t[0].clientX + t[1].clientX) / 2, box = a?.getBoundingClientRect();
+  const s0 = currentZoom();
+  pz = {d0: Math.max(1, tdist(t)), s0, mx, my, a, off: box ? my - box.top : 0,
+        left: box ? mx - box.left : 0, raf: 0, z: s0};
 }, {passive: true});
 /* обработчики пассивные: страница листается без задержки (отменять жест не нужно — браузерный масштаб выключен через touch-action). Если двумя пальцами ещё и сдвинули —
    якорь ставится под текущую середину между пальцами, поэтому прокрутка и масштаб складываются, а не борются */
 document.addEventListener("touchmove", e => {
   if (!pz || e.touches.length !== 2) return;
-  pz.z = goodScale(pz.s0 * tdist(e.touches) / pz.d0); pz.cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+  pz.z = pz.s0 * tdist(e.touches) / pz.d0;
+  pz.cx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+  pz.cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
   if (pz.raf) return;
   pz.raf = requestAnimationFrame(() => { const p = pz; if (!p) return; p.raf = 0; setScale(p.z, false);
-    if (p.a && p.a.isConnected) { const want = (p.cy ?? p.my) - p.off * (scale / p.s0), d = p.a.getBoundingClientRect().top - want; if (Math.abs(d) >= 1) scrollBy(0, d); } });
+    if (p.a && p.a.isConnected) {
+      const ratio = currentZoom() / p.s0, box = p.a.getBoundingClientRect();
+      const dx = box.left + p.left * ratio - p.cx, dy = box.top + p.off * ratio - p.cy;
+      if (Math.abs(dx) >= 1) $("mainScroll").scrollLeft += dx;
+      if (Math.abs(dy) >= 1) scrollBy(0, dy);
+    } });
 }, {passive: true});
-const pzEnd = e => { if (pz && e.touches.length < 2) { LS.set("rs_scale", String(scale)); pz = null; } };
+const pzEnd = e => {
+  if (!pz || e.touches.length >= 2) return;
+  if (pz.raf) cancelAnimationFrame(pz.raf);
+  setScale(pz.z, true);
+  pz = null;
+};
 document.addEventListener("touchend", pzEnd, {passive: true}); document.addEventListener("touchcancel", pzEnd, {passive: true});
 $("appset").onclick = () => { try { parent.postMessage({moSched: "settings"}, location.origin); } catch (e) {} };
 if (parent !== window) $("appset").hidden = false;
@@ -2646,7 +2705,10 @@ $("foot").onclick = e => {
 
 /* свайп влево/вправо — следующий/прошлый день, неделя, месяц; стрелки на клавиатуре — то же самое */
 let tx = 0, ty = 0, tt = 0, tOk = false;
-document.addEventListener("touchstart", e => { tOk = e.touches.length === 1 && !e.target.closest(".fpanel,input,select,details"); if (tOk) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; tt = Date.now(); } }, {passive: true});
+document.addEventListener("touchstart", e => {
+  const scroller = e.target.closest("#mainScroll");
+  const panning = scroller && scroller.scrollWidth > scroller.clientWidth + 1;
+  tOk = e.touches.length === 1 && !panning && !e.target.closest(".fpanel,input,select,details"); if (tOk) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; tt = Date.now(); } }, {passive: true});
 document.addEventListener("touchend", e => { if (!tOk) return; tOk = false; const t = e.changedTouches[0], dx = t.clientX - tx, dy = t.clientY - ty;
   if (Date.now() - tt < 800 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.7) step(dx < 0 ? 1 : -1); }, {passive: true});
 document.addEventListener("keydown", e => { if (e.target.closest("input,select,textarea") || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -2654,6 +2716,7 @@ document.addEventListener("keydown", e => { if (e.target.closest("input,select,t
 /* экран повернули / окно изменили — перестраиваем; приложение вернулось на экран или прошла минута — обновляем «сейчас» */
 const sync = () => { root.classList.toggle("wide", WIDE.matches); $("ttl").disabled = WIDE.matches; popClose(); };
 addEventListener("resize", () => { if (L.length) renderBar(); colsUi(); });
+if (window.ResizeObserver) new ResizeObserver(fitWeek).observe(document.querySelector(".bar"));
 sync(); (WIDE.addEventListener ? WIDE.addEventListener("change", () => { sync(); render(); }) : WIDE.addListener(() => { sync(); render(); }));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
 setInterval(() => { if (!document.hidden && new Date().toTimeString().slice(0, 5) !== nowT) render(); }, 30000);
