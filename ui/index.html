@@ -64,7 +64,10 @@ svg{flex:none}
 #cvCollectionTree details{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:8px}
 #cvCollectionTree summary{cursor:pointer;font-weight:650}
 #cvCollectionTree ul{padding-inline-start:20px;margin-block:8px 0}
-#cvCollectionTree li+li{margin-top:5px}
+#cvCollectionTree li+li{margin-top:8px}
+#cvCollectionTree .collection-file{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+#cvCollectionTree .collection-file span{flex:1 1 200px}
+#cvCollectionTree .collection-kind{width:auto;max-width:100%;padding:4px 8px}
 #cvCollectionDialog,#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
 .cl-controls,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cl-controls .txt{flex:1 1 165px;min-width:0}
@@ -5420,26 +5423,35 @@ const cvCollectionDialog = $("#cvCollectionDialog");
 const cvCollectionApply = $("#cvCollectionApply");
 const cvCollectionStatus = $("#cvCollectionStatus");
 let cvCollectionDir = "", cvCollectionRevision = "", cvCollectionBusy = false;
+let cvCollectionOverrides = {};
 function collectionBusy(busy){
   cvCollectionBusy = busy;
   $("#cvCollectionRefresh").disabled = $("#cvCollectionClose").disabled = busy;
   cvCollectionApply.disabled = busy || !cvCollectionRevision;
 }
-async function loadCollectionPreview(){
+async function loadCollectionPreview(focusKey){
   cvCollectionRevision = "";
   collectionBusy(true);
   $("#cvCollectionTree").textContent = "";
   cvCollectionStatus.textContent = "Проверяю скачанные файлы…";
   try {
-    const data = await api("/api/course/collection/preview", {dir: cvCollectionDir});
+    const data = await api("/api/course/collection/preview", {dir: cvCollectionDir, overrides: cvCollectionOverrides});
     if (!data.ok) throw new Error(data.error || "Предпросмотр недоступен.");
     const folders = Object.entries(data.folders);
     const count = Object.values(data.counts).reduce((n, k) => n + k, 0);
     $("#cvCollectionTree").innerHTML = `<p><b>${esc(data.title)}</b> · ${count} файлов · ${hsize(data.size)}</p>
       <p class="hint">В «${esc(data.folder)}» появится новая папка. Файлы в папках по неделям сохранятся.</p>`
       + folders.map(([kind, files], i) => `<details${i === 0 ? " open" : ""}><summary>${esc(kind)} · ${files.length}</summary>
-        <ul>${files.map(f => `<li>${esc(f.filename)}</li>`).join("")}</ul></details>`).join("")
+        <ul>${files.map(f => `<li><label class="collection-file"><span>${esc(f.filename)}</span>
+        <select class="txt collection-kind" data-file="${esc(f.key)}" aria-label="Папка для ${esc(f.filename)}">${data.kinds.map(k => `<option value="${esc(k)}"${k === kind ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label></li>`).join("")}</ul></details>`).join("")
       + (count ? '<p class="hint">Также появится «Список материалов.txt» с полными названиями разделов Moodle.</p>' : "");
+    if (typeof focusKey === "string") {
+      const field = $("#cvCollectionTree").querySelector(`[data-file="${CSS.escape(focusKey)}"]`);
+      if (field) {
+        field.closest("details").open = true;
+        field.focus();
+      }
+    }
     cvCollectionRevision = count ? data.revision : "";
     cvCollectionStatus.textContent = [count ? "" : "В курсе пока нет скачанных файлов.",
       data.missing ? `Отсутствуют на диске: ${data.missing}.` : ""].filter(Boolean).join(" ");
@@ -5449,7 +5461,13 @@ async function loadCollectionPreview(){
     collectionBusy(false);
   }
 }
-$("#cvCollectionRefresh").onclick = loadCollectionPreview;
+$("#cvCollectionTree").onchange = e => {
+  const field = e.target.closest(".collection-kind");
+  if (!field || cvCollectionBusy) return;
+  cvCollectionOverrides[field.dataset.file] = field.value;
+  loadCollectionPreview(field.dataset.file);
+};
+$("#cvCollectionRefresh").onclick = () => loadCollectionPreview();
 $("#cvCollectionClose").onclick = () => cvCollectionDialog.close();
 cvCollectionDialog.addEventListener("cancel", e => { if (cvCollectionBusy) e.preventDefault(); });
 cvCollectionApply.onclick = async () => {
@@ -5457,7 +5475,7 @@ cvCollectionApply.onclick = async () => {
   collectionBusy(true);
   cvCollectionStatus.textContent = "Собираю файлы…";
   try {
-    const result = await api("/api/course/collection", {dir: cvCollectionDir, revision: cvCollectionRevision});
+    const result = await api("/api/course/collection", {dir: cvCollectionDir, revision: cvCollectionRevision, overrides: cvCollectionOverrides});
     if (!result.ok) throw new Error(result.error || "Не удалось собрать файлы.");
     const opened = await api("/api/open", {path: result.path}).catch(() => null);
     cvCollectionDialog.close();
@@ -5474,6 +5492,7 @@ function bindCV(){
   on("cvBack", closeCourse); on("cvSite", () => openUrl(d.url || c.url));
   on("cvGrades", () => { try { rdOpen(new URL(d.url || c.url).origin + "/grade/report/user/index.php?id=" + c.id, "Оценки: " + (d.fullname || c.fullname)); } catch (e) {} }); on("cvDir", () => api("/api/open", {path: d.dir}));
   on("cvCollection", () => {
+    if (cvCollectionDir !== d.dir) cvCollectionOverrides = {};
     cvCollectionDir = d.dir;
     cvCollectionDialog.showModal();
     loadCollectionPreview();

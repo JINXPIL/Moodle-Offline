@@ -4365,13 +4365,16 @@ class Handler(BaseHTTPRequestHandler):
                 course_dir = (out / rel).resolve()
                 if course_dir == out or not inside(out, course_dir):
                     return self._send(400, {"ok": False, "error": "Папка курса находится вне папки материалов."})
+                overrides = b.get("overrides")
+                if not isinstance(overrides, dict):
+                    overrides = {}
                 if p.endswith("/preview"):
-                    result = mo.preview_course_collection(course_dir)
+                    result = mo.preview_course_collection(course_dir, overrides)
                 else:
                     revision = b.get("revision")
                     if not isinstance(revision, str) or not revision:
                         return self._send(400, {"ok": False, "error": "Сначала откройте предпросмотр."})
-                    result = mo.export_course_collection(course_dir, revision)
+                    result = mo.export_course_collection(course_dir, revision, overrides)
                     result["path"] = result["path"].relative_to(out).as_posix()
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return self._send(200, {"ok": False, "error": str(exc)})
