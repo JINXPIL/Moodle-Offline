@@ -4373,14 +4373,15 @@ class Handler(BaseHTTPRequestHandler):
                 overrides = b.get("overrides")
                 if not isinstance(overrides, dict):
                     overrides = {}
+                check_new = b.get("check_new") is True
                 if p.endswith("/preview"):
-                    result = (mo.preview_saved_collection(course_dir, name, overrides) if name
+                    result = (mo.preview_saved_collection(course_dir, name, overrides, check_new) if name
                               else mo.preview_course_collection(course_dir, overrides))
                 else:
                     revision = b.get("revision")
                     if not isinstance(revision, str) or not revision:
                         return self._send(400, {"ok": False, "error": "Сначала откройте предпросмотр."})
-                    result = ({"path": mo.edit_saved_collection(course_dir, name, overrides, revision)} if name
+                    result = ({"path": mo.edit_saved_collection(course_dir, name, overrides, revision, check_new)} if name
                               else mo.export_course_collection(course_dir, revision, overrides))
                     result["path"] = result["path"].relative_to(out).as_posix()
             except (OSError, ValueError, TypeError, AttributeError) as exc:
