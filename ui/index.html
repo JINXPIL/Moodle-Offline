@@ -66,7 +66,13 @@ svg{flex:none}
 #cvCollectionTree ul{padding-inline-start:20px;margin-block:8px 0}
 #cvCollectionTree li+li{margin-top:8px}
 #cvCollectionTree .collection-file{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
-#cvCollectionTree .collection-file span{flex:1 1 200px}
+#cvCollectionTree .collection-file span{flex:1;min-width:10em}
+#cvCollectionDialog.collection-wide{width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0}
+.collection-tools,.collection-targets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.collection-targets{position:sticky;top:0;z-index:1;background:var(--surface-solid);padding-block:6px}
+#cvCollectionTree .drop-over{border-color:var(--accent);outline:2px solid var(--accent)}
+.collection-handle{touch-action:none;cursor:grab}
+.collection-dragging .collection-handle{cursor:grabbing}
 #cvCollectionTree .collection-kind{width:auto;max-width:100%;padding:4px 8px}
 #cvCollectionDialog,#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
 .cl-controls,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1758,7 +1764,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </section>
 </div>
 <dialog id="cvCollectionDialog" aria-labelledby="cvCollectionTitle">
-  <div class="account-head"><h2 id="cvCollectionTitle">Предпросмотр подборки</h2><button class="btn" id="cvCollectionClose">Закрыть</button></div>
+  <div class="account-head"><h2 id="cvCollectionTitle">Предпросмотр подборки</h2><div class="collection-tools">
+    <button class="btn" id="cvCollectionWide" aria-pressed="false">На весь экран</button>
+    <button class="btn" id="cvCollectionClose">Закрыть</button>
+  </div></div>
   <div id="cvCollectionTree"></div>
   <div class="hint" id="cvCollectionStatus" role="status"></div>
   <div class="account-actions"><button class="btn" id="cvCollectionRefresh">Обновить предпросмотр</button><button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button></div>
@@ -5438,12 +5447,14 @@ async function loadCollectionPreview(focusKey){
     const data = await api("/api/course/collection/preview", {dir: cvCollectionDir, overrides: cvCollectionOverrides});
     if (!data.ok) throw new Error(data.error || "Предпросмотр недоступен.");
     const folders = Object.entries(data.folders);
+    const targets = data.kinds.map(kind => `<button class="btn" type="button" data-collection-target="${esc(kind)}">${esc(kind)}</button>`).join("");
     const count = Object.values(data.counts).reduce((n, k) => n + k, 0);
     $("#cvCollectionTree").innerHTML = `<p><b>${esc(data.title)}</b> · ${count} файлов · ${hsize(data.size)}</p>
       <p class="hint">В «${esc(data.folder)}» появится новая папка. Файлы в папках по неделям сохранятся.</p>`
-      + folders.map(([kind, files], i) => `<details${i === 0 ? " open" : ""}><summary>${esc(kind)} · ${files.length}</summary>
-        <ul>${files.map(f => `<li><label class="collection-file"><span>${esc(f.filename)}</span>
-        <select class="txt collection-kind" data-file="${esc(f.key)}" aria-label="Папка для ${esc(f.filename)}">${data.kinds.map(k => `<option value="${esc(k)}"${k === kind ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label></li>`).join("")}</ul></details>`).join("")
+      + (count ? `<p class="hint">Перетащите файл за ⠿ на название папки или выберите папку рядом с именем файла.</p><div class="collection-targets" aria-label="Перейти к папке">${targets}</div>` : "")
+      + folders.map(([kind, files], i) => `<details data-collection-folder="${esc(kind)}"${i === 0 ? " open" : ""}><summary data-collection-target="${esc(kind)}">${esc(kind)} · ${files.length}</summary>
+        <ul>${files.map(f => `<li class="collection-file"><button class="btn collection-handle" type="button" tabindex="-1" aria-hidden="true" data-drag-file="${esc(f.key)}">⠿</button><span>${esc(f.filename)}</span>
+        <select class="txt collection-kind" data-file="${esc(f.key)}" aria-label="Папка для ${esc(f.filename)}">${data.kinds.map(k => `<option value="${esc(k)}"${k === kind ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></li>`).join("")}</ul></details>`).join("")
       + (count ? '<p class="hint">Также появится «Список материалов.txt» с полными названиями разделов Moodle.</p>' : "");
     if (typeof focusKey === "string") {
       const field = $("#cvCollectionTree").querySelector(`[data-file="${CSS.escape(focusKey)}"]`);
@@ -5461,11 +5472,57 @@ async function loadCollectionPreview(focusKey){
     collectionBusy(false);
   }
 }
-$("#cvCollectionTree").onchange = e => {
+const collectionTree = $("#cvCollectionTree");
+function moveCollectionFile(key, kind){
+  if (cvCollectionBusy) return;
+  const field = collectionTree.querySelector(`[data-file="${CSS.escape(key)}"]`);
+  if (!field || field.value === kind) return;
+  cvCollectionOverrides[key] = kind;
+  loadCollectionPreview(key);
+}
+collectionTree.onchange = e => {
   const field = e.target.closest(".collection-kind");
-  if (!field || cvCollectionBusy) return;
-  cvCollectionOverrides[field.dataset.file] = field.value;
-  loadCollectionPreview(field.dataset.file);
+  if (field && !cvCollectionBusy) {
+    cvCollectionOverrides[field.dataset.file] = field.value;
+    loadCollectionPreview(field.dataset.file);
+  }
+};
+collectionTree.onclick = e => {
+  const button = e.target.closest(".collection-targets [data-collection-target]");
+  if (!button) return;
+  const folder = collectionTree.querySelector(`[data-collection-folder="${CSS.escape(button.dataset.collectionTarget)}"]`);
+  if (folder) { folder.open = true; folder.scrollIntoView({block: "center"}); }
+};
+let collectionDrag = null;
+const collectionTarget = e => document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-collection-target]");
+collectionTree.onpointerdown = e => {
+  const handle = e.target.closest("[data-drag-file]");
+  if (!handle || cvCollectionBusy || !e.isPrimary || e.button !== 0) return;
+  e.preventDefault();
+  handle.setPointerCapture(e.pointerId);
+  collectionDrag = {id: e.pointerId, file: handle.dataset.dragFile};
+  collectionTree.classList.add("collection-dragging");
+};
+collectionTree.onpointermove = e => {
+  if (collectionDrag?.id !== e.pointerId) return;
+  const target = collectionTarget(e);
+  collectionTree.querySelector(".drop-over")?.classList.remove("drop-over");
+  target?.classList.add("drop-over");
+};
+function finishCollectionDrag(e){
+  if (collectionDrag?.id !== e.pointerId) return;
+  const file = collectionDrag.file;
+  const target = e.type === "pointerup" ? collectionTarget(e) : null;
+  collectionDrag = null;
+  collectionTree.classList.remove("collection-dragging");
+  collectionTree.querySelector(".drop-over")?.classList.remove("drop-over");
+  if (target) moveCollectionFile(file, target.dataset.collectionTarget);
+}
+collectionTree.onpointerup = collectionTree.onpointercancel = collectionTree.onlostpointercapture = finishCollectionDrag;
+$("#cvCollectionWide").onclick = e => {
+  const wide = cvCollectionDialog.classList.toggle("collection-wide");
+  e.currentTarget.setAttribute("aria-pressed", String(wide));
+  e.currentTarget.textContent = wide ? "Свернуть" : "На весь экран";
 };
 $("#cvCollectionRefresh").onclick = () => loadCollectionPreview();
 $("#cvCollectionClose").onclick = () => cvCollectionDialog.close();
