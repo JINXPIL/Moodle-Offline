@@ -4454,7 +4454,8 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
                 names.add((kind, filename.casefold()))
                 counts[kind] = counts.get(kind, 0) + 1
                 total_bytes += stat.st_size
-                files.append({"key": file_key, "source": source, "kind": kind, "filename": filename, "section": label,
+                files.append({"key": file_key, "source": source, "kind": kind, "filename": filename,
+                              "base_filename": base + ext, "section": label,
                               "title": item.get("name") or source.name, "size": stat.st_size, "mtime": stat.st_mtime_ns})
 
     title = str(course.get("fullname") or course_dir.name)
@@ -4505,6 +4506,169 @@ def export_course_collection(course_dir: Path, revision: str | None = None, over
         dest = collections / (stamp + "_" + Path(staging).name.rsplit("-", 1)[-1])
         os.rename(fsp(payload), fsp(dest))
     return {"path": dest, "counts": info["counts"], "missing": info["missing"]}
+
+
+_COLLECTION_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_.+")
+_COLLECTION_EDIT_LOCK = threading.Lock()
+_COLLECTION_INDEX = "Список материалов.txt"
+
+
+def saved_course_collections(course_dir: Path) -> list[str]:
+    root = course_dir / search.COURSE_COLLECTIONS
+    if root.resolve() != root or not root.is_dir():
+        return []
+    return sorted((entry.name for entry in root.iterdir()
+                   if _COLLECTION_NAME.fullmatch(entry.name) and entry.is_dir() and entry.resolve() == entry),
+                  reverse=True)
+
+
+def _collection_match_key(filename: str, size: int) -> tuple[str, int]:
+    stem, ext = split_ext(filename.casefold())
+    return re.sub(r"( \([0-9]+\))+$", "", stem) + ext, size
+
+
+def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict):
+    _, course_files, info = _course_collection_plan(course_dir)
+    candidates = {}
+    for file in files:
+        key = _collection_match_key(file["filename"], file["size"])
+        candidates.setdefault(key, []).append(root / file["original"])
+    hashes = {}
+
+    def digest(path):
+        if path not in hashes:
+            with fopen(path, "rb") as stream:
+                hashes[path] = hashlib.file_digest(stream, "sha256").digest()
+        return hashes[path]
+
+    added, existing = [], 0
+    for file in course_files:
+        source = file["source"]
+        match_key = _collection_match_key(file["base_filename"], file["size"])
+        same_name_and_size = candidates.setdefault(match_key, [])
+        if any(digest(source) == digest(other) for other in same_name_and_size):
+            existing += 1
+            continue
+        same_name_and_size.append(source)
+        key = "new-" + file["key"]
+        kind = overrides.get(key)
+        added.append({**file, "key": key, "original": None, "source": str(source),
+                      "filename": file["base_filename"], "kind": kind if kind in COLLECTION_KINDS else file["kind"]})
+    return added, existing, info
+
+
+def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False):
+    if name not in saved_course_collections(course_dir):
+        raise ValueError("Подборка не найдена. Выберите её заново.")
+    root = course_dir / search.COURSE_COLLECTIONS / name
+    inventory = []
+    for folder, dirs, filenames in os.walk(fsp(root)):
+        for entry in sorted(dirs + filenames):
+            path = Path(folder) / entry
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("В подборке есть ссылки на другие файлы или папки.")
+            st = path.stat()
+            inventory.append((path.relative_to(Path(fsp(root))).as_posix(), st.st_size, st.st_mtime_ns))
+
+    files = []
+    names = {kind: set() for kind in COLLECTION_KINDS}
+    for path, size, _ in sorted(inventory):
+        rel = PurePosixPath(path)
+        if len(rel.parts) != 2 or rel.parts[0] not in names:
+            continue
+        kind = rel.parts[0]
+        names[kind].add(rel.name.casefold())
+        if (root / path).is_file():
+            key = hashlib.sha256(path.encode("utf-8")).hexdigest()
+            requested = overrides.get(key)
+            files.append({"key": key, "original": path, "filename": rel.name, "size": size,
+                          "kind": requested if requested in COLLECTION_KINDS else kind})
+
+    added, existing, course_info = _new_collection_files(course_dir, root, files, overrides) if check_new else ([], 0, {})
+    files.extend(added)
+    folders = {kind: [] for kind in COLLECTION_KINDS}
+    for f in files:
+        kind, filename = f["kind"], f["filename"]
+        if f["original"] is None or PurePosixPath(f["original"]).parts[0] != kind:
+            stem, ext = split_ext(filename)
+            counter = 2
+            while filename.casefold() in names[kind]:
+                filename = f"{stem} ({counter}){ext}"
+                counter += 1
+            names[kind].add(filename.casefold())
+            f["filename"] = filename
+        folders[kind].append({**{k: f[k] for k in ("key", "filename", "size")}, "new": f["original"] is None})
+    revision = hashlib.sha256(json.dumps([sorted(inventory), files, course_info.get("revision")],
+                                         ensure_ascii=False).encode("utf-8")).hexdigest()
+    info = {"title": course_dir.name, "folder": name, "kinds": list(COLLECTION_KINDS),
+            "missing": course_info.get("missing", 0), "added": len(added), "existing": existing,
+            "size": sum(f["size"] for f in files), "revision": revision,
+            "folders": {kind: rows for kind, rows in folders.items() if rows},
+            "counts": {kind: len(rows) for kind, rows in folders.items() if rows}}
+    return root, files, info
+
+
+def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check_new: bool = False) -> dict:
+    with _COLLECTION_EDIT_LOCK:
+        return _saved_collection_plan(course_dir, name, overrides, check_new)[2]
+
+
+def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision: str, check_new: bool = False) -> Path:
+    with _COLLECTION_EDIT_LOCK:
+        root, files, info = _saved_collection_plan(course_dir, name, overrides, check_new)
+        if info["revision"] != revision:
+            raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
+        moves = {f["original"]: f"{f['kind']}/{f['filename']}" for f in files if f["original"] is not None}
+        moves = {old: new for old, new in moves.items() if old != new}
+        added = [f for f in files if f["original"] is None]
+        if not moves and not added:
+            return root
+        staging = Path(tempfile.mkdtemp(prefix=".редактирование-", dir=fsp(root.parent)))
+        updated, backup = staging / "updated", staging / "original"
+        try:
+            shutil.copytree(fsp(root), fsp(updated))
+            for old, new in moves.items():
+                target = updated / new
+                fmkdir(target.parent)
+                os.rename(fsp(updated / old), fsp(target))
+            index = updated / _COLLECTION_INDEX
+            lines = []
+            if index.is_file():
+                with fopen(index, "r", encoding="utf-8") as file:
+                    lines = file.read().splitlines()
+                for i, line in enumerate(lines):
+                    path, sep, detail = line.rpartition(" — раздел «")
+                    if sep and path in moves:
+                        lines[i] = moves[path] + sep + detail
+            for f in added:
+                source = Path(f["source"])
+                if source.resolve() != source:
+                    raise ValueError("Путь к материалу изменился. Обновите предпросмотр.")
+                target = updated / f["kind"] / f["filename"]
+                fmkdir(target.parent)
+                shutil.copy2(fsp(source), fsp(target))
+                stat = os.stat(fsp(source))
+                if (stat.st_size, stat.st_mtime_ns) != (f["size"], f["mtime"]):
+                    raise ValueError("Материалы курса изменились. Обновите предпросмотр.")
+                lines.append(f"{f['kind']}/{f['filename']} — раздел «{f['section']}», материал «{f['title']}»")
+            if lines:
+                write_text_atomic(index, "\n".join(lines) + "\n")
+            if _saved_collection_plan(course_dir, name, overrides, check_new)[2]["revision"] != revision:
+                raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
+            os.rename(fsp(root), fsp(backup))
+            try:
+                os.rename(fsp(updated), fsp(root))
+            except OSError:
+                try:
+                    os.rename(fsp(backup), fsp(root))
+                except OSError as exc:
+                    raise OSError(f"Не удалось вернуть подборку. Предыдущая версия сохранена в {backup}") from exc
+                raise
+            shutil.rmtree(fsp(backup), ignore_errors=True)
+        finally:
+            if not backup.exists():
+                shutil.rmtree(fsp(staging), ignore_errors=True)
+        return root
 
 
 def adopt_courses(out: Path) -> list:

@@ -4356,7 +4356,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if p == "/api/geo":
             return self._send(200, self.app.check_geo())
-        if p in ("/api/course/collection", "/api/course/collection/preview"):
+        if p in ("/api/course/collection", "/api/course/collection/preview", "/api/course/collection/list"):
             out = Path(self.app.settings.get("out_dir") or self.app.default_out).resolve()
             rel = b.get("dir")
             if not isinstance(rel, str) or not rel:
@@ -4365,16 +4365,24 @@ class Handler(BaseHTTPRequestHandler):
                 course_dir = (out / rel).resolve()
                 if course_dir == out or not inside(out, course_dir):
                     return self._send(400, {"ok": False, "error": "Папка курса находится вне папки материалов."})
+                if p.endswith("/list"):
+                    return self._send(200, {"ok": True, "collections": mo.saved_course_collections(course_dir)})
+                name = b.get("collection")
+                if name is not None and (not isinstance(name, str) or not name):
+                    return self._send(400, {"ok": False, "error": "Выберите подборку."})
                 overrides = b.get("overrides")
                 if not isinstance(overrides, dict):
                     overrides = {}
+                check_new = b.get("check_new") is True
                 if p.endswith("/preview"):
-                    result = mo.preview_course_collection(course_dir, overrides)
+                    result = (mo.preview_saved_collection(course_dir, name, overrides, check_new) if name
+                              else mo.preview_course_collection(course_dir, overrides))
                 else:
                     revision = b.get("revision")
                     if not isinstance(revision, str) or not revision:
                         return self._send(400, {"ok": False, "error": "Сначала откройте предпросмотр."})
-                    result = mo.export_course_collection(course_dir, revision, overrides)
+                    result = ({"path": mo.edit_saved_collection(course_dir, name, overrides, revision, check_new)} if name
+                              else mo.export_course_collection(course_dir, revision, overrides))
                     result["path"] = result["path"].relative_to(out).as_posix()
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return self._send(200, {"ok": False, "error": str(exc)})
