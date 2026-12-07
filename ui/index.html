@@ -1768,6 +1768,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     <button class="btn" id="cvCollectionWide" aria-pressed="false">На весь экран</button>
     <button class="btn" id="cvCollectionClose">Закрыть</button>
   </div></div>
+  <label class="field hidden" id="cvCollectionPicker"><span>Сохранённая подборка</span><select class="txt" id="cvCollectionSelect"></select></label>
   <div id="cvCollectionTree"></div>
   <div class="hint" id="cvCollectionStatus" role="status"></div>
   <div class="account-actions"><button class="btn" id="cvCollectionRefresh">Обновить предпросмотр</button><button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button></div>
@@ -5401,7 +5402,7 @@ function renderCourse(){
       <div class="mmeta">${d.error ? "" : d.downloaded ? `Сохранено на этом устройстве · обновлено ${esc(d.updated)}` : "Ещё не скачан — показана структура с сайта, файлы откроются после загрузки"}</div>
       ${c.grade ? `<div class="mmeta" style="margin-top:4px">Оценка на сайте: <b>${esc(c.grade)}</b> (на момент последней загрузки)</div>` : ""}${doneSummary(d)}${c.progress != null ? `<div class="prog" style="margin-top:8px;max-width:340px"><i style="width:${Math.round(c.progress)}%"></i></div>` : ""}</div>
     <div class="cv-acts"><button class="btn primary" id="cvDl">${d.downloaded ? "Обновить курс" : "Скачать курс"}</button>
-      ${(d.url || c.url) ? `<button class="btn" id="cvSite">Открыть на сайте</button><button class="btn" id="cvGrades" title="Оценки по заданиям и тестам этого курса — страница сайта в читалке">Оценки курса</button>` : ""}<button class="btn" id="cvAi" title="Задать вопрос нейросети по материалам этого курса">Спросить ИИ</button><button class="btn" id="cvNotes" title="Ваши заметки к этому курсу">Заметки${(CV.notes || []).length ? " (" + CV.notes.length + ")" : ""}</button>${d.dir ? `<button class="btn" id="cvDir">Папка курса</button><button class="btn" id="cvCollection" title="Собрать копии файлов по типам и подписать разделы Moodle">Собрать по типам</button>` : ""}
+      ${(d.url || c.url) ? `<button class="btn" id="cvSite">Открыть на сайте</button><button class="btn" id="cvGrades" title="Оценки по заданиям и тестам этого курса — страница сайта в читалке">Оценки курса</button>` : ""}<button class="btn" id="cvAi" title="Задать вопрос нейросети по материалам этого курса">Спросить ИИ</button><button class="btn" id="cvNotes" title="Ваши заметки к этому курсу">Заметки${(CV.notes || []).length ? " (" + CV.notes.length + ")" : ""}</button>${d.dir ? `<button class="btn" id="cvDir">Папка курса</button><button class="btn" id="cvCollection" title="Собрать копии файлов по типам и подписать разделы Moodle">Собрать по типам</button><button class="btn" id="cvCollectionEdit">Редактировать подборку</button>` : ""}
       <button class="btn ghost" id="cvLive" title="Перечитать разделы и элементы с сайта">↻ С сайта</button><button class="btn ghost vwbtn" data-vw="course" title="Настроить вид: плотность, значки, кнопки, разделы" style="gap:6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg>Вид</button></div></div></div>`;
   if (d.error) { el.innerHTML = html + `<div class="empty">${esc(d.error)}</div>`; bindCV(); return; }
   html += `<div class="toolbar"><div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="cvQ" placeholder="Поиск в курсе" value="${esc(cvQ)}"></div>
@@ -5432,9 +5433,14 @@ const cvCollectionDialog = $("#cvCollectionDialog");
 const cvCollectionApply = $("#cvCollectionApply");
 const cvCollectionStatus = $("#cvCollectionStatus");
 let cvCollectionDir = "", cvCollectionRevision = "", cvCollectionBusy = false;
-let cvCollectionOverrides = {};
+let cvCollectionOverrides = {}, cvCollectionName = null;
+const cvCollectionPicker = $("#cvCollectionPicker"), cvCollectionSelect = $("#cvCollectionSelect");
+function collectionRequest(){
+  return {dir: cvCollectionDir, collection: cvCollectionName, overrides: cvCollectionOverrides};
+}
 function collectionBusy(busy){
   cvCollectionBusy = busy;
+  cvCollectionSelect.disabled = busy;
   $("#cvCollectionRefresh").disabled = $("#cvCollectionClose").disabled = busy;
   cvCollectionApply.disabled = busy || !cvCollectionRevision;
 }
@@ -5444,18 +5450,18 @@ async function loadCollectionPreview(focusKey){
   $("#cvCollectionTree").textContent = "";
   cvCollectionStatus.textContent = "Проверяю скачанные файлы…";
   try {
-    const data = await api("/api/course/collection/preview", {dir: cvCollectionDir, overrides: cvCollectionOverrides});
+    const data = await api("/api/course/collection/preview", collectionRequest());
     if (!data.ok) throw new Error(data.error || "Предпросмотр недоступен.");
     const folders = Object.entries(data.folders);
     const targets = data.kinds.map(kind => `<button class="btn" type="button" data-collection-target="${esc(kind)}">${esc(kind)}</button>`).join("");
     const count = Object.values(data.counts).reduce((n, k) => n + k, 0);
     $("#cvCollectionTree").innerHTML = `<p><b>${esc(data.title)}</b> · ${count} файлов · ${hsize(data.size)}</p>
-      <p class="hint">В «${esc(data.folder)}» появится новая папка. Файлы в папках по неделям сохранятся.</p>`
+      <p class="hint">${cvCollectionName ? "Изменения применятся к выбранной подборке." : `В «${esc(data.folder)}» появится новая папка.`} Файлы в папках по неделям сохранятся.</p>`
       + (count ? `<p class="hint">Перетащите файл за ⠿ на название папки или выберите папку рядом с именем файла.</p><div class="collection-targets" aria-label="Перейти к папке">${targets}</div>` : "")
       + folders.map(([kind, files], i) => `<details data-collection-folder="${esc(kind)}"${i === 0 ? " open" : ""}><summary data-collection-target="${esc(kind)}">${esc(kind)} · ${files.length}</summary>
         <ul>${files.map(f => `<li class="collection-file"><button class="btn collection-handle" type="button" tabindex="-1" aria-hidden="true" data-drag-file="${esc(f.key)}">⠿</button><span>${esc(f.filename)}</span>
         <select class="txt collection-kind" data-file="${esc(f.key)}" aria-label="Папка для ${esc(f.filename)}">${data.kinds.map(k => `<option value="${esc(k)}"${k === kind ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></li>`).join("")}</ul></details>`).join("")
-      + (count ? '<p class="hint">Также появится «Список материалов.txt» с полными названиями разделов Moodle.</p>' : "");
+      + (count && !cvCollectionName ? '<p class="hint">Также появится «Список материалов.txt» с полными названиями разделов Moodle.</p>' : "");
     if (typeof focusKey === "string") {
       const field = $("#cvCollectionTree").querySelector(`[data-file="${CSS.escape(focusKey)}"]`);
       if (field) {
@@ -5524,7 +5530,35 @@ $("#cvCollectionWide").onclick = e => {
   e.currentTarget.setAttribute("aria-pressed", String(wide));
   e.currentTarget.textContent = wide ? "Свернуть" : "На весь экран";
 };
-$("#cvCollectionRefresh").onclick = () => loadCollectionPreview();
+cvCollectionSelect.onchange = () => {
+  cvCollectionName = cvCollectionSelect.value;
+  cvCollectionOverrides = {};
+  loadCollectionPreview();
+};
+$("#cvCollectionRefresh").onclick = () => {
+  if (!cvCollectionPicker.classList.contains("hidden") && !cvCollectionName) loadSavedCollections();
+  else loadCollectionPreview();
+};
+async function loadSavedCollections(){
+  collectionBusy(true);
+  $("#cvCollectionTree").textContent = "";
+  cvCollectionStatus.textContent = "Ищу собранные подборки…";
+  try {
+    const data = await api("/api/course/collection/list", {dir: cvCollectionDir});
+    if (!data.ok) throw new Error(data.error);
+    cvCollectionSelect.replaceChildren(...data.collections.map(name => new Option(name, name)));
+    if (!data.collections.length) {
+      cvCollectionStatus.textContent = "Для этого курса пока нет собранных подборок.";
+      return;
+    }
+    cvCollectionName = cvCollectionSelect.value;
+    await loadCollectionPreview();
+  } catch (e) {
+    cvCollectionStatus.textContent = e.message || "Не удалось открыть список подборок.";
+  } finally {
+    collectionBusy(false);
+  }
+}
 $("#cvCollectionClose").onclick = () => cvCollectionDialog.close();
 cvCollectionDialog.addEventListener("cancel", e => { if (cvCollectionBusy) e.preventDefault(); });
 cvCollectionApply.onclick = async () => {
@@ -5532,11 +5566,12 @@ cvCollectionApply.onclick = async () => {
   collectionBusy(true);
   cvCollectionStatus.textContent = "Собираю файлы…";
   try {
-    const result = await api("/api/course/collection", {dir: cvCollectionDir, revision: cvCollectionRevision, overrides: cvCollectionOverrides});
+    const result = await api("/api/course/collection", {...collectionRequest(), revision: cvCollectionRevision});
     if (!result.ok) throw new Error(result.error || "Не удалось собрать файлы.");
     const opened = await api("/api/open", {path: result.path}).catch(() => null);
     cvCollectionDialog.close();
-    toast(opened?.ok ? "Подборка готова." : `Подборка готова · ${result.path}`, "ok");
+    const message = cvCollectionName ? "Изменения сохранены." : "Подборка готова.";
+    toast(opened?.ok ? message : `${message} · ${result.path}`, "ok");
   } catch (e) {
     cvCollectionRevision = "";
     cvCollectionStatus.textContent = e.message || "Не удалось собрать файлы.";
@@ -5548,12 +5583,21 @@ function bindCV(){
   const {c, d} = CV, on = (id, f) => { const b = $("#" + id); if (b) b.onclick = f; };
   on("cvBack", closeCourse); on("cvSite", () => openUrl(d.url || c.url));
   on("cvGrades", () => { try { rdOpen(new URL(d.url || c.url).origin + "/grade/report/user/index.php?id=" + c.id, "Оценки: " + (d.fullname || c.fullname)); } catch (e) {} }); on("cvDir", () => api("/api/open", {path: d.dir}));
-  on("cvCollection", () => {
-    if (cvCollectionDir !== d.dir) cvCollectionOverrides = {};
+  const openCollection = editing => {
     cvCollectionDir = d.dir;
+    cvCollectionName = null;
+    cvCollectionRevision = "";
+    cvCollectionOverrides = {};
+    cvCollectionPicker.classList.toggle("hidden", !editing);
+    cvCollectionSelect.replaceChildren();
+    $("#cvCollectionTitle").textContent = editing ? "Редактирование подборки" : "Предпросмотр подборки";
+    cvCollectionApply.textContent = editing ? "Сохранить изменения" : "Создать подборку";
     cvCollectionDialog.showModal();
-    loadCollectionPreview();
-  });
+    if (editing) loadSavedCollections();
+    else loadCollectionPreview();
+  };
+  on("cvCollection", () => openCollection(false));
+  on("cvCollectionEdit", () => openCollection(true));
   on("cvLive", () => openCourse(c.id, true));
   on("cvAi", () => openAi({tab: "ask", q: "", course: (d.dir || "").split("/")[0], bind: {course: c.id, course_name: d.fullname || c.fullname || ""}}));
   $$("#courseView [data-ai]").forEach(b => b.onclick = () => openAi({tab: "doc", files: [b.dataset.ai], title: b.dataset.ai.split("/").pop(), bind: {course: c.id, course_name: d.fullname || c.fullname || ""}}));
