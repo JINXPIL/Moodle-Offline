@@ -4374,15 +4374,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(overrides, dict):
                     overrides = {}
                 check_new = b.get("check_new") is True
+                sections = b.get("sections")
                 if p.endswith("/preview"):
-                    result = (mo.preview_saved_collection(course_dir, name, overrides, check_new) if name
-                              else mo.preview_course_collection(course_dir, overrides))
+                    result = (mo.preview_saved_collection(course_dir, name, overrides, check_new, sections) if name
+                              else mo.preview_course_collection(course_dir, overrides, sections))
+                    for rows in result["folders"].values():
+                        for row in rows:
+                            row["path"] = (course_dir / row["path"]).relative_to(out).as_posix()
                 else:
                     revision = b.get("revision")
                     if not isinstance(revision, str) or not revision:
                         return self._send(400, {"ok": False, "error": "Сначала откройте предпросмотр."})
-                    result = ({"path": mo.edit_saved_collection(course_dir, name, overrides, revision, check_new)} if name
-                              else mo.export_course_collection(course_dir, revision, overrides))
+                    result = ({"path": mo.edit_saved_collection(course_dir, name, overrides, revision, check_new, sections)}
+                              if name else mo.export_course_collection(course_dir, revision, overrides, sections))
                     result["path"] = result["path"].relative_to(out).as_posix()
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return self._send(200, {"ok": False, "error": str(exc)})
