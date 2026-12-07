@@ -69,6 +69,7 @@ svg{flex:none}
 #cvCollectionTree .collection-file span{flex:1;min-width:min(10em,100%);overflow-wrap:anywhere}
 #cvCollectionSectionForm{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-block:8px}
 #cvCollectionSectionForm .field{flex:1;min-width:min(12em,100%);margin:0}
+#cvCollectionCheckCategories[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 #cvCollectionDialog.collection-wide{width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0}
 .collection-tools,.collection-targets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .collection-targets{position:sticky;top:0;z-index:1;background:var(--surface-solid);padding-block:6px}
@@ -1777,7 +1778,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </form>
   <div id="cvCollectionTree"></div>
   <div class="hint" id="cvCollectionStatus" role="status"></div>
-  <div class="account-actions"><button class="btn" id="cvCollectionRefresh">Обновить предпросмотр</button><button class="btn hidden" id="cvCollectionCheckNew" type="button">Проверить новые файлы</button><button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button></div>
+  <div class="account-actions">
+    <button class="btn" id="cvCollectionRefresh">Обновить предпросмотр</button>
+    <button class="btn hidden" id="cvCollectionCheckNew" type="button">Проверить новые файлы</button>
+    <button class="btn hidden" id="cvCollectionCheckCategories" type="button" aria-pressed="false">Проверить отчёты и веб-страницы</button>
+    <button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button>
+  </div>
 </dialog>
 <dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
   <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose">Готово</button></div>
@@ -5441,14 +5447,15 @@ const cvCollectionApply = $("#cvCollectionApply");
 const cvCollectionStatus = $("#cvCollectionStatus");
 let cvCollectionDir = "", cvCollectionRevision = "", cvCollectionBusy = false;
 let cvCollectionOverrides = {}, cvCollectionName = null;
-let cvCollectionCheckNew = false;
+let cvCollectionCheckNew = false, cvCollectionCheckCategories = false;
 let cvCollectionSections = [], cvCollectionKinds = [];
 const cvCollectionSectionForm = $("#cvCollectionSectionForm"), cvCollectionSectionName = $("#cvCollectionSectionName");
 const cvCollectionCheckNewButton = $("#cvCollectionCheckNew");
+const cvCollectionCheckCategoriesButton = $("#cvCollectionCheckCategories");
 const cvCollectionPicker = $("#cvCollectionPicker"), cvCollectionSelect = $("#cvCollectionSelect");
 function collectionRequest(){
   return {dir: cvCollectionDir, collection: cvCollectionName, overrides: cvCollectionOverrides,
-    check_new: cvCollectionCheckNew, sections: cvCollectionSections};
+    check_new: cvCollectionCheckNew, check_categories: cvCollectionCheckCategories, sections: cvCollectionSections};
 }
 function collectionBusy(busy){
   cvCollectionBusy = busy;
@@ -5456,6 +5463,9 @@ function collectionBusy(busy){
   $("#cvCollectionRefresh").disabled = $("#cvCollectionClose").disabled = busy;
   cvCollectionCheckNewButton.classList.toggle("hidden", !cvCollectionName);
   cvCollectionCheckNewButton.disabled = busy;
+  cvCollectionCheckCategoriesButton.classList.toggle("hidden", !cvCollectionName);
+  cvCollectionCheckCategoriesButton.setAttribute("aria-pressed", String(cvCollectionCheckCategories));
+  cvCollectionCheckCategoriesButton.disabled = busy;
   cvCollectionSectionName.disabled = $("#cvCollectionAddSection").disabled =
     busy || (!cvCollectionPicker.classList.contains("hidden") && !cvCollectionName);
   cvCollectionApply.disabled = busy || !cvCollectionRevision;
@@ -5472,12 +5482,12 @@ async function loadCollectionPreview(focusKey){
     const folders = Object.entries(data.folders);
     const targets = data.kinds.map(kind => `<button class="btn" type="button" data-collection-target="${esc(kind)}">${esc(kind)}</button>`).join("");
     const count = Object.values(data.counts).reduce((n, k) => n + k, 0);
-    const firstFolder = Math.max(0, folders.findIndex(([, files]) => files.some(f => f.new)));
+    const firstFolder = Math.max(0, folders.findIndex(([, files]) => files.some(f => f.new || f.previous_section)));
     $("#cvCollectionTree").innerHTML = `<p><b>${esc(data.title)}</b> · ${count} файлов · ${hsize(data.size)}</p>
       <p class="hint">${cvCollectionName ? "Изменения применятся к выбранной подборке." : `В «${esc(data.folder)}» появится новая папка.`} Файлы в папках по неделям сохранятся.</p>`
       + (count ? `<p class="hint">Перетащите файл за ⠿ на название папки или выберите папку рядом с именем файла.</p><div class="collection-targets" aria-label="Перейти к папке">${targets}</div>` : "")
       + folders.map(([kind, files], i) => `<details data-collection-folder="${esc(kind)}"${i === firstFolder ? " open" : ""}><summary data-collection-target="${esc(kind)}">${esc(kind)} · ${files.length}${files.some(f => f.new) ? ` · новых ${files.filter(f => f.new).length}` : ""}</summary>
-        <ul>${files.map(f => `<li class="collection-file"><button class="btn collection-handle" type="button" tabindex="-1" aria-hidden="true" data-drag-file="${esc(f.key)}">⠿</button><span>${esc(f.filename)}${f.new ? ' <strong>· Новый</strong>' : ""}</span>
+        <ul>${files.map(f => `<li class="collection-file"><button class="btn collection-handle" type="button" tabindex="-1" aria-hidden="true" data-drag-file="${esc(f.key)}">⠿</button><span>${esc(f.filename)}${f.new ? ' <strong>· Новый</strong>' : ""}${f.previous_section ? ` <small>· Из «${esc(f.previous_section)}»</small>` : ""}</span>
         <select class="txt collection-kind" data-file="${esc(f.key)}" aria-label="Папка для ${esc(f.filename)}">${data.kinds.map(k => `<option value="${esc(k)}"${k === kind ? " selected" : ""}>${esc(k)}</option>`).join("")}</select>
         ${canPreview(f.path) ? `<button class="btn" type="button" data-collection-preview="${esc(f.path)}">Просмотр</button>` : ""}
         <button class="btn" type="button" data-collection-open="${esc(f.path)}">Открыть</button></li>`).join("")}</ul></details>`).join("")
@@ -5493,6 +5503,7 @@ async function loadCollectionPreview(focusKey){
     cvCollectionStatus.textContent = [cvCollectionCheckNew
       ? `К добавлению: ${data.added}. Уже в подборке: ${data.existing}.`
       : count ? "" : "В подборке пока нет файлов.",
+      cvCollectionCheckCategories ? `Предложено перемещений: ${data.recategorized}.` : "",
       data.missing ? `Отсутствуют на диске: ${data.missing}.` : ""].filter(Boolean).join(" ");
     return true;
   } catch (e) {
@@ -5579,6 +5590,7 @@ cvCollectionSelect.onchange = () => {
   cvCollectionName = cvCollectionSelect.value;
   cvCollectionOverrides = {};
   cvCollectionCheckNew = false;
+  cvCollectionCheckCategories = false;
   cvCollectionSections = [];
   cvCollectionSectionForm.reset();
   loadCollectionPreview();
@@ -5609,6 +5621,10 @@ cvCollectionSectionForm.onsubmit = async e => {
 };
 cvCollectionCheckNewButton.onclick = () => {
   cvCollectionCheckNew = true;
+  loadCollectionPreview();
+};
+cvCollectionCheckCategoriesButton.onclick = () => {
+  cvCollectionCheckCategories = !cvCollectionCheckCategories;
   loadCollectionPreview();
 };
 $("#cvCollectionRefresh").onclick = () => {
@@ -5663,6 +5679,7 @@ function bindCV(){
     cvCollectionDir = d.dir;
     cvCollectionName = null;
     cvCollectionCheckNew = false;
+    cvCollectionCheckCategories = false;
     cvCollectionSections = [];
     cvCollectionKinds = [];
     cvCollectionSectionForm.reset();
