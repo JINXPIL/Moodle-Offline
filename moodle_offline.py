@@ -4697,6 +4697,48 @@ def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check
                                       user_name=user_name, check_categories=check_categories)[2]
 
 
+def _rename_collection_file(source: Path, target: Path) -> None:
+    if os.path.lexists(fsp(target)):
+        raise ValueError(f"Файл «{target.name}» уже появился в этой папке. Обновите предпросмотр.")
+    os.rename(fsp(source), fsp(target))
+
+
+def _apply_collection_changes(root: Path, renames, sections, index_text: str | None) -> None:
+    """Обновить файлы на месте, сохранив папку открытой в Проводнике."""
+    completed, created = [], []
+    try:
+        for folder in dict.fromkeys([*(root / kind for kind in sections), *(target.parent for _, target in renames)]):
+            try:
+                os.mkdir(fsp(folder))
+                created.append(folder)
+            except FileExistsError:
+                if folder.resolve() != folder or not folder.is_dir():
+                    raise ValueError(f"Папка «{folder.name}» изменилась. Обновите предпросмотр.") from None
+        for source, target in renames:
+            _rename_collection_file(source, target)
+            completed.append((source, target))
+        if index_text is not None:
+            write_text_atomic(root / _COLLECTION_INDEX, index_text, durable=True)
+    except BaseException as exc:
+        remaining = []
+        for source, target in reversed(completed):
+            try:
+                _rename_collection_file(target, source)
+            except (OSError, ValueError):
+                remaining.append(target.relative_to(root).as_posix())
+        for folder in reversed(created):
+            with contextlib.suppress(OSError):
+                os.rmdir(fsp(folder))
+        if remaining:
+            raise OSError("Не все файлы удалось вернуть на прежнее место. Сейчас в подборке: "
+                          + ", ".join(remaining)) from exc
+        if isinstance(exc, PermissionError):
+            filename = Path(exc.filename or exc.filename2 or root).name
+            raise PermissionError(f"Нет доступа к «{filename}». Закройте этот файл, если он открыт, "
+                                  "или проверьте права на папку. Изменения не сохранены.") from exc
+        raise
+
+
 def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision: str,
                           check_new: bool = False, sections=None,
                           *, user_name: str = "", check_categories: bool = False) -> Path:
@@ -4710,54 +4752,32 @@ def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision
         added = [f for f in files if f["original"] is None]
         if not moves and not added and not sections:
             return root
-        staging = Path(tempfile.mkdtemp(prefix=".редактирование-", dir=fsp(root.parent)))
-        updated, backup = staging / "updated", staging / "original"
-        try:
-            shutil.copytree(fsp(root), fsp(updated))
-            for kind in sections or []:
-                fmkdir(updated / kind)
-            for old, new in moves.items():
-                target = updated / new
-                fmkdir(target.parent)
-                os.rename(fsp(updated / old), fsp(target))
-            index = updated / _COLLECTION_INDEX
+        renames = [(root / old, root / new) for old, new in moves.items()]
+        with tempfile.TemporaryDirectory(prefix=".редактирование-", dir=fsp(root.parent),
+                                         ignore_cleanup_errors=True) as staging:
+            index = root / _COLLECTION_INDEX
             lines = []
-            if index.is_file():
-                with fopen(index, "r", encoding="utf-8") as file:
-                    lines = file.read().splitlines()
+            if fexists(index):
+                lines = read_text_retry(index).splitlines()
                 for i, line in enumerate(lines):
                     path, sep, detail = line.rpartition(" — раздел «")
                     if sep and path in moves:
                         lines[i] = moves[path] + sep + detail
-            for f in added:
+            for number, f in enumerate(added):
                 source = Path(f["source"])
                 if source.resolve() != source:
                     raise ValueError("Путь к материалу изменился. Обновите предпросмотр.")
-                target = updated / f["kind"] / f["filename"]
-                fmkdir(target.parent)
-                shutil.copy2(fsp(source), fsp(target))
+                staged = Path(staging) / str(number)
+                shutil.copy2(fsp(source), fsp(staged))
                 stat = os.stat(fsp(source))
                 if (stat.st_size, stat.st_mtime_ns) != (f["size"], f["mtime"]):
                     raise ValueError("Материалы курса изменились. Обновите предпросмотр.")
+                renames.append((staged, root / f["kind"] / f["filename"]))
                 lines.append(f"{f['kind']}/{f['filename']} — раздел «{f['section']}», материал «{f['title']}»")
-            if lines:
-                write_text_atomic(index, "\n".join(lines) + "\n")
             if _saved_collection_plan(course_dir, name, overrides, check_new, sections,
                                       user_name=user_name, check_categories=check_categories)[2]["revision"] != revision:
                 raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
-            os.rename(fsp(root), fsp(backup))
-            try:
-                os.rename(fsp(updated), fsp(root))
-            except OSError:
-                try:
-                    os.rename(fsp(backup), fsp(root))
-                except OSError as exc:
-                    raise OSError(f"Не удалось вернуть подборку. Предыдущая версия сохранена в {backup}") from exc
-                raise
-            shutil.rmtree(fsp(backup), ignore_errors=True)
-        finally:
-            if not backup.exists():
-                shutil.rmtree(fsp(staging), ignore_errors=True)
+            _apply_collection_changes(root, renames, sections or (), "\n".join(lines) + "\n" if lines else None)
         return root
 
 
