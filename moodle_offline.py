@@ -3389,6 +3389,9 @@ class Processor:
                     if rec:
                         el[attr] = quote(posixpath.relpath(rec["path"], rel_html.parent.as_posix()))
                         if not is_img:
+                            parts = pluginfile_parts(u)
+                            if parts and parts["component"] == "assignsubmission_file":
+                                rec["submission"] = True
                             attachments.append(rec)
                     else:
                         el[attr] = u
@@ -4364,6 +4367,35 @@ def write_course_json(course: Course, layout: Layout):
     write_text_atomic(layout.course_dir / ".course.json", json.dumps(data, ensure_ascii=False, indent=1))
 
 
+COLLECTION_REPORTS = "Мои отчёты"
+COLLECTION_KINDS = (*KINDS, COLLECTION_REPORTS)
+
+
+def _cached_submission_files(course_dir: Path, records: list) -> set[Path]:
+    """Распознать сданные файлы по ссылкам в сохранённой странице задания."""
+    paths = set()
+    for record in records:
+        rel = record.get("path")
+        if not rel or Path(rel).suffix.lower() not in (".html", ".htm"):
+            continue
+        page = (course_dir / rel).resolve()
+        if not page.is_relative_to(course_dir):
+            continue
+        try:
+            with fopen(page, "r", encoding="utf-8") as file:
+                html = file.read(4 * 1024 * 1024)
+        except (OSError, UnicodeError):
+            continue
+        for link in BeautifulSoup(html, PARSER).select(".fileuploadsubmission a[href]"):
+            try:
+                url = urlparse(link["href"])
+                if not url.scheme and not url.netloc and url.path and not url.path.startswith("/"):
+                    paths.add((page.parent / unquote(url.path)).resolve())
+            except (OSError, ValueError, RuntimeError):
+                continue
+    return paths
+
+
 def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
     """Единый план для предпросмотра и выгрузки."""
     course_dir = course_dir.resolve()
@@ -4384,7 +4416,9 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
         prefix = f"{section.get('number', 0)}".zfill(2) + ". " + safe_name(label, 45)
         for item in section.get("items", []):
             saved_kind = item.get("kind")
-            for record in item.get("files", []):
+            records = item.get("files", [])
+            submissions = _cached_submission_files(course_dir, records) if item.get("modtype") == "assign" else set()
+            for record in records:
                 rel = record.get("path")
                 if not rel:
                     continue
@@ -4398,8 +4432,10 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
                 )
                 file_key = hashlib.sha256(json.dumps([section.get("number"), label, item.get("key"),
                                                       item.get("name"), rel], ensure_ascii=False).encode("utf-8")).hexdigest()
+                if record.get("submission") is True or source in submissions:
+                    detected = COLLECTION_REPORTS
                 requested_kind = overrides.get(file_key)
-                kind = requested_kind if requested_kind in KINDS else detected
+                kind = requested_kind if requested_kind in COLLECTION_KINDS else detected
                 key = (prefix, kind, source)
                 if key in seen:
                     continue
@@ -4431,8 +4467,8 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
 
 def preview_course_collection(course_dir: Path, overrides: dict | None = None) -> dict:
     _, files, info = _course_collection_plan(course_dir, overrides)
-    info["kinds"] = list(KINDS)
-    info["folders"] = {kind: [] for kind in KINDS if kind in info["counts"]}
+    info["kinds"] = list(COLLECTION_KINDS)
+    info["folders"] = {kind: [] for kind in COLLECTION_KINDS if kind in info["counts"]}
     for f in files:
         info["folders"][f["kind"]].append({key: f[key] for key in ("key", "filename", "section", "title", "size")})
     return info
