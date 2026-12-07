@@ -2,12 +2,46 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 import _root  # noqa: F401
 import moodle_offline as mo
 
 
 class CollectionClassificationTest(unittest.TestCase):
+    def test_assignment_instructions_and_submitted_files_use_their_own_sections(self):
+        with tempfile.TemporaryDirectory() as temp:
+            course = Path(temp).resolve()
+            teacher, submitted, feedback = "ПЗ-1 Белов А.А.pdf", "answer.pdf", "feedback.pdf"
+            for name in (teacher, submitted, feedback):
+                (course / name).write_bytes(name.encode())
+            page = course / "Задание.html"
+            page.write_text(f"""
+                <div class="fileuploadsubmission"><a href="{quote(teacher)}">Методичка</a></div>
+                <div class="submissionstatustable">
+                    <div class="plugincontentsummary summary_assignsubmission_file_321">
+                        <div class="fileuploadsubmission"><a href="{submitted}">Сданный файл</a></div>
+                    </div>
+                    <div class="fileuploadsubmission"><a href="{feedback}">Комментарий</a></div>
+                </div>
+            """, encoding="utf-8")
+            data = {"sections": [{"number": 1, "name": "Неделя", "items": [
+                {"name": "ПЗ-1", "kind": "ПЗ", "modtype": "assign",
+                 "files": [{"path": name} for name in (page.name, teacher, submitted, feedback)]},
+            ]}]}
+            (course / ".course.json").write_text(json.dumps(data), encoding="utf-8")
+            draft = mo.preview_course_collection(course, user_name="Андрей Белов")
+            self.assertEqual(draft["counts"], {"ПЗ": 2, mo.COLLECTION_REPORTS: 1, mo.COLLECTION_WEB: 1})
+            overrides = {row["key"]: mo.COLLECTION_REPORTS for row in draft["folders"]["ПЗ"]}
+            saved = mo.export_course_collection(course, overrides=overrides, user_name="Андрей Белов")["path"]
+            options = {"user_name": "Андрей Белов", "check_categories": True}
+            preview = mo.preview_saved_collection(course, saved.name, {}, **options)
+            self.assertEqual(preview["recategorized"], 2)
+            self.assertEqual(preview["folders"][mo.COLLECTION_REPORTS][0]["filename"].split(" — ")[1], submitted)
+            self.assertTrue(all(row["previous_section"] == mo.COLLECTION_REPORTS for row in preview["folders"]["ПЗ"]))
+            mo.edit_saved_collection(course, saved.name, {}, preview["revision"], **options)
+            self.assertEqual(len(list((saved / mo.COLLECTION_REPORTS).iterdir())), 1)
+
     def test_owner_and_web_classification(self):
         examples = [
             ("Белов Андрей", "МЛТА_ЛЗ-ПЗ№1_Белов_А_П.pdf_compressed.pdf", mo.COLLECTION_REPORTS),
