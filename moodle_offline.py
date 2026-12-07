@@ -4368,7 +4368,39 @@ def write_course_json(course: Course, layout: Layout):
 
 
 COLLECTION_REPORTS = "Мои отчёты"
-COLLECTION_KINDS = (*KINDS, COLLECTION_REPORTS)
+COLLECTION_WEB = "Веб-страницы"
+COLLECTION_KINDS = (*KINDS, COLLECTION_REPORTS, COLLECTION_WEB)
+_COLLECTION_WORK = re.compile(rf"{_L}(?:отч[её]т\w*|report|дз|курсов\w*|контрольная){_R}", re.I)
+
+
+def _collection_owner_pattern(user_name: str):
+    """ФИО из текущего профиля, включая запись фамилии с инициалами."""
+    names = re.findall(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*", user_name.casefold().replace("ё", "е"))
+    if not 2 <= len(names) <= 3 or any(len(name) < 2 for name in names):
+        return None
+    names = list(map(re.escape, names))
+    separator = r"[\W_]"
+    variants = []
+    for surname, given in ((names[0], names[1:]), (names[-1], names[:-1])):
+        full = (separator + "+").join(given)
+        initials = (separator + "*").join(name[0] for name in given)
+        if len(given) == 1:  # Moodle может показывать имя и фамилию без отчества.
+            initials += rf"(?:{separator}*[^\W\d_])?"
+        variants.extend([surname + separator + "+" + full, full + separator + "+" + surname,
+                         surname + separator + "+" + initials, initials + separator + "+" + surname])
+    return re.compile(r"(?<![^\W\d_])(?:" + "|".join(variants) + r")(?![^\W\d_])")
+
+
+def _collection_special_kind(filename: str, owner, *, submission=False, assignment=False):
+    if submission:
+        return COLLECTION_REPORTS
+    stem, ext = split_ext(filename)
+    if ext.casefold() in (".html", ".htm"):
+        return COLLECTION_WEB
+    work = assignment or classify(stem) in ("ПЗ", "ЛЗ") or _COLLECTION_WORK.search(stem)
+    if owner and work and owner.search(stem.casefold().replace("ё", "е")):
+        return COLLECTION_REPORTS
+    return None
 
 
 def _cached_submission_files(course_dir: Path, records: list) -> set[Path]:
@@ -4414,7 +4446,7 @@ def _collection_sections(sections, current=()):
     return tuple(kinds)
 
 
-def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sections=None):
+def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sections=None, *, user_name: str = ""):
     """Единый план для предпросмотра и выгрузки."""
     course_dir = course_dir.resolve()
     index = (course_dir / ".course.json").resolve()
@@ -4428,6 +4460,7 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
         raise ValueError("Папка подборок должна находиться внутри папки курса.")
     counts, missing, total_bytes = {}, 0, 0
     kinds = _collection_sections(sections)
+    owner = _collection_owner_pattern(user_name)
     overrides = overrides or {}
     seen, names, files = set(), set(), []
     for section in course.get("sections", []):
@@ -4436,7 +4469,8 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
         for item in section.get("items", []):
             saved_kind = item.get("kind")
             records = item.get("files", [])
-            submissions = _cached_submission_files(course_dir, records) if item.get("modtype") == "assign" else set()
+            assignment = item.get("modtype") == "assign"
+            submissions = _cached_submission_files(course_dir, records) if assignment else set()
             for record in records:
                 rel = record.get("path")
                 if not rel:
@@ -4451,8 +4485,8 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
                 )
                 file_key = hashlib.sha256(json.dumps([section.get("number"), label, item.get("key"),
                                                       item.get("name"), rel], ensure_ascii=False).encode("utf-8")).hexdigest()
-                if record.get("submission") is True or source in submissions:
-                    detected = COLLECTION_REPORTS
+                detected = _collection_special_kind(source.name, owner, assignment=assignment,
+                                                    submission=record.get("submission") is True or source in submissions) or detected
                 requested_kind = overrides.get(file_key)
                 kind = requested_kind if requested_kind in kinds else detected
                 key = (prefix, kind, source)
@@ -4485,8 +4519,8 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
     return collections, files, info
 
 
-def preview_course_collection(course_dir: Path, overrides: dict | None = None, sections=None) -> dict:
-    root, files, info = _course_collection_plan(course_dir, overrides, sections)
+def preview_course_collection(course_dir: Path, overrides: dict | None = None, sections=None, *, user_name: str = "") -> dict:
+    root, files, info = _course_collection_plan(course_dir, overrides, sections, user_name=user_name)
     info["folders"] = {kind: [] for kind in info["kinds"] if kind in info["counts"] or kind not in COLLECTION_KINDS}
     for f in files:
         info["folders"][f["kind"]].append({**{key: f[key] for key in ("key", "filename", "section", "title", "size")},
@@ -4494,9 +4528,10 @@ def preview_course_collection(course_dir: Path, overrides: dict | None = None, s
     return info
 
 
-def export_course_collection(course_dir: Path, revision: str | None = None, overrides: dict | None = None, sections=None) -> dict:
+def export_course_collection(course_dir: Path, revision: str | None = None, overrides: dict | None = None,
+                             sections=None, *, user_name: str = "") -> dict:
     """Снимок скачанных файлов по типам с названиями разделов Moodle."""
-    collections, files, info = _course_collection_plan(course_dir, overrides, sections)
+    collections, files, info = _course_collection_plan(course_dir, overrides, sections, user_name=user_name)
     if revision is not None and revision != info["revision"]:
         raise ValueError("Материалы курса изменились. Обновите предпросмотр перед сборкой.")
     if not files:
@@ -4546,8 +4581,8 @@ def _collection_match_key(filename: str, size: int) -> tuple[str, int]:
     return re.sub(r"( \([0-9]+\))+$", "", stem) + ext, size
 
 
-def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict, kinds):
-    _, course_files, info = _course_collection_plan(course_dir)
+def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict, kinds, user_name: str):
+    _, course_files, info = _course_collection_plan(course_dir, user_name=user_name)
     candidates = {}
     for file in files:
         key = _collection_match_key(file["filename"], file["size"])
@@ -4576,7 +4611,8 @@ def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overr
     return added, existing, info
 
 
-def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None):
+def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None,
+                           *, user_name: str = "", check_categories: bool = False):
     if name not in saved_course_collections(course_dir):
         raise ValueError("Подборка не найдена. Выберите её заново.")
     root = course_dir / search.COURSE_COLLECTIONS / name
@@ -4602,6 +4638,8 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
         raise ValueError("В подборке уже есть файл с таким именем.")
 
     files = []
+    recategorized = 0
+    owner = _collection_owner_pattern(user_name) if check_categories else None
     names = {kind: set() for kind in kinds}
     for path, size, _ in sorted(inventory):
         rel = PurePosixPath(path)
@@ -4612,10 +4650,19 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
         if (root / path).is_file():
             key = hashlib.sha256(path.encode("utf-8")).hexdigest()
             requested = overrides.get(key)
+            suggested = None
+            if check_categories and kind in KINDS:
+                # Префикс учебной недели не участвует в распознавании имени файла.
+                suggested = _collection_special_kind(rel.name.partition(" — ")[2] or rel.name, owner)
+            target = requested if requested in kinds else suggested or kind
+            suggested_move = suggested is not None and target == suggested
+            recategorized += int(suggested_move)
             files.append({"key": key, "original": path, "filename": rel.name, "size": size,
-                          "kind": requested if requested in kinds else kind})
+                          "kind": target, "previous_section": kind if suggested_move else ""})
 
-    added, existing, course_info = _new_collection_files(course_dir, root, files, overrides, kinds) if check_new else ([], 0, {})
+    added, existing, course_info = (
+        _new_collection_files(course_dir, root, files, overrides, kinds, user_name) if check_new else ([], 0, {})
+    )
     files.extend(added)
     folders = {kind: [] for kind in kinds}
     for f in files:
@@ -4630,26 +4677,32 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
             f["filename"] = filename
         source = root / f["original"] if f["original"] is not None else Path(f["source"])
         folders[kind].append({**{k: f[k] for k in ("key", "filename", "size")},
-                              "path": source.relative_to(course_dir).as_posix(), "new": f["original"] is None})
+                              "path": source.relative_to(course_dir).as_posix(), "new": f["original"] is None,
+                              "previous_section": f.get("previous_section", "")})
     revision = hashlib.sha256(json.dumps([sorted(inventory), files, course_info.get("revision"), kinds],
                                          ensure_ascii=False).encode("utf-8")).hexdigest()
     info = {"title": course_dir.name, "folder": name, "kinds": list(kinds),
             "missing": course_info.get("missing", 0), "added": len(added), "existing": existing,
+            "recategorized": recategorized,
             "size": sum(f["size"] for f in files), "revision": revision,
             "folders": {kind: rows for kind, rows in folders.items() if rows or kind not in COLLECTION_KINDS},
             "counts": {kind: len(rows) for kind, rows in folders.items() if rows}}
     return root, files, info
 
 
-def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None) -> dict:
+def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None,
+                             *, user_name: str = "", check_categories: bool = False) -> dict:
     with _COLLECTION_EDIT_LOCK:
-        return _saved_collection_plan(course_dir, name, overrides, check_new, sections)[2]
+        return _saved_collection_plan(course_dir, name, overrides, check_new, sections,
+                                      user_name=user_name, check_categories=check_categories)[2]
 
 
 def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision: str,
-                          check_new: bool = False, sections=None) -> Path:
+                          check_new: bool = False, sections=None,
+                          *, user_name: str = "", check_categories: bool = False) -> Path:
     with _COLLECTION_EDIT_LOCK:
-        root, files, info = _saved_collection_plan(course_dir, name, overrides, check_new, sections)
+        root, files, info = _saved_collection_plan(course_dir, name, overrides, check_new, sections,
+                                                   user_name=user_name, check_categories=check_categories)
         if info["revision"] != revision:
             raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
         moves = {f["original"]: f"{f['kind']}/{f['filename']}" for f in files if f["original"] is not None}
@@ -4689,7 +4742,8 @@ def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision
                 lines.append(f"{f['kind']}/{f['filename']} — раздел «{f['section']}», материал «{f['title']}»")
             if lines:
                 write_text_atomic(index, "\n".join(lines) + "\n")
-            if _saved_collection_plan(course_dir, name, overrides, check_new, sections)[2]["revision"] != revision:
+            if _saved_collection_plan(course_dir, name, overrides, check_new, sections,
+                                      user_name=user_name, check_categories=check_categories)[2]["revision"] != revision:
                 raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
             os.rename(fsp(root), fsp(backup))
             try:
