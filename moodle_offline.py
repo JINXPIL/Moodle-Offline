@@ -156,7 +156,7 @@ _L, _R = r"(?<![а-яёa-z])", r"(?![а-яёa-z])"   # «границы слов
 KIND_RULES = [  # побеждает совпадение, стоящее раньше в названии
     ("ЛЗ", re.compile(rf"{_L}(?:л[зр]|лб){_R}|{_L}лаб|{_L}lab(?:s|oratory)?{_R}", re.I)),
     ("ПЗ", re.compile(rf"{_L}(?:п[зр]|сз){_R}|{_L}практи|{_L}семинар|{_L}practic|{_L}seminar", re.I)),
-    ("Лекции", re.compile(rf"{_L}(?:лк|лек){_R}|{_L}лекци|{_L}конспект|{_L}lectur", re.I)),
+    ("Лекции", re.compile(rf"{_L}(?:лк|лек){_R}|{_L}л\s*[‐‑–—-]\s*(?:№\s*)?\d+{_R}|{_L}лекци|{_L}конспект|{_L}lectur", re.I)),
 ]
 
 # ── Типы элементов Moodle ───────────────────────────────────────────────────
@@ -4364,7 +4364,7 @@ def write_course_json(course: Course, layout: Layout):
     write_text_atomic(layout.course_dir / ".course.json", json.dumps(data, ensure_ascii=False, indent=1))
 
 
-def _course_collection_plan(course_dir: Path):
+def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
     """Единый план для предпросмотра и выгрузки."""
     course_dir = course_dir.resolve()
     index = (course_dir / ".course.json").resolve()
@@ -4377,14 +4377,13 @@ def _course_collection_plan(course_dir: Path):
     if collections.resolve() != collections:
         raise ValueError("Папка подборок должна находиться внутри папки курса.")
     counts, missing, total_bytes = {}, 0, 0
+    overrides = overrides or {}
     seen, names, files = set(), set(), []
     for section in course.get("sections", []):
         label = str(section.get("name") or "Без названия")
         prefix = f"{section.get('number', 0)}".zfill(2) + ". " + safe_name(label, 45)
         for item in section.get("items", []):
-            kind = item.get("kind")
-            if kind not in KINDS:
-                kind = "Прочее"
+            saved_kind = item.get("kind")
             for record in item.get("files", []):
                 rel = record.get("path")
                 if not rel:
@@ -4393,6 +4392,14 @@ def _course_collection_plan(course_dir: Path):
                 if not source.is_relative_to(course_dir) or source.is_relative_to(collections) or not source.is_file():
                     missing += 1
                     continue
+                stem, ext = split_ext(source.name)
+                detected = saved_kind if saved_kind in KINDS[:-1] else (
+                    classify(item.get("name")) or classify(stem) or classify(item.get("context")) or "Прочее"
+                )
+                file_key = hashlib.sha256(json.dumps([section.get("number"), label, item.get("key"),
+                                                      item.get("name"), rel], ensure_ascii=False).encode("utf-8")).hexdigest()
+                requested_kind = overrides.get(file_key)
+                kind = requested_kind if requested_kind in KINDS else detected
                 key = (prefix, kind, source)
                 if key in seen:
                     continue
@@ -4402,7 +4409,6 @@ def _course_collection_plan(course_dir: Path):
                     missing += 1
                     continue
                 seen.add(key)
-                stem, ext = split_ext(source.name)
                 base = prefix + " — " + safe_name(stem, 60)
                 filename = base + ext
                 counter = 2
@@ -4412,7 +4418,7 @@ def _course_collection_plan(course_dir: Path):
                 names.add((kind, filename.casefold()))
                 counts[kind] = counts.get(kind, 0) + 1
                 total_bytes += stat.st_size
-                files.append({"source": source, "kind": kind, "filename": filename, "section": label,
+                files.append({"key": file_key, "source": source, "kind": kind, "filename": filename, "section": label,
                               "title": item.get("name") or source.name, "size": stat.st_size, "mtime": stat.st_mtime_ns})
 
     title = str(course.get("fullname") or course_dir.name)
@@ -4423,17 +4429,18 @@ def _course_collection_plan(course_dir: Path):
     return collections, files, info
 
 
-def preview_course_collection(course_dir: Path) -> dict:
-    _, files, info = _course_collection_plan(course_dir)
+def preview_course_collection(course_dir: Path, overrides: dict | None = None) -> dict:
+    _, files, info = _course_collection_plan(course_dir, overrides)
+    info["kinds"] = list(KINDS)
     info["folders"] = {kind: [] for kind in KINDS if kind in info["counts"]}
     for f in files:
-        info["folders"][f["kind"]].append({key: f[key] for key in ("filename", "section", "title", "size")})
+        info["folders"][f["kind"]].append({key: f[key] for key in ("key", "filename", "section", "title", "size")})
     return info
 
 
-def export_course_collection(course_dir: Path, revision: str | None = None) -> dict:
+def export_course_collection(course_dir: Path, revision: str | None = None, overrides: dict | None = None) -> dict:
     """Снимок скачанных файлов по типам с названиями разделов Moodle."""
-    collections, files, info = _course_collection_plan(course_dir)
+    collections, files, info = _course_collection_plan(course_dir, overrides)
     if revision is not None and revision != info["revision"]:
         raise ValueError("Материалы курса изменились. Обновите предпросмотр перед сборкой.")
     if not files:
