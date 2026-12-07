@@ -4396,7 +4396,25 @@ def _cached_submission_files(course_dir: Path, records: list) -> set[Path]:
     return paths
 
 
-def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
+def _collection_sections(sections, current=()):
+    if sections is None:
+        sections = []
+    if not isinstance(sections, list) or len(sections) > 50:
+        raise ValueError("За один раз можно добавить до 50 разделов.")
+    kinds = list(dict.fromkeys((*COLLECTION_KINDS, *current)))
+    names = {name.casefold() for name in kinds}
+    for name in sections:
+        if (not isinstance(name, str) or not name or name.startswith(".") or safe_name(name, 60) != name
+                or name.casefold() == "Список материалов.txt".casefold()):
+            raise ValueError("Введите имя раздела до 60 символов без точек в начале и символов, недопустимых в имени папки.")
+        if name.casefold() in names:
+            raise ValueError(f"Раздел «{name}» уже есть.")
+        names.add(name.casefold())
+        kinds.append(name)
+    return tuple(kinds)
+
+
+def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sections=None):
     """Единый план для предпросмотра и выгрузки."""
     course_dir = course_dir.resolve()
     index = (course_dir / ".course.json").resolve()
@@ -4409,6 +4427,7 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
     if collections.resolve() != collections:
         raise ValueError("Папка подборок должна находиться внутри папки курса.")
     counts, missing, total_bytes = {}, 0, 0
+    kinds = _collection_sections(sections)
     overrides = overrides or {}
     seen, names, files = set(), set(), []
     for section in course.get("sections", []):
@@ -4435,7 +4454,7 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
                 if record.get("submission") is True or source in submissions:
                     detected = COLLECTION_REPORTS
                 requested_kind = overrides.get(file_key)
-                kind = requested_kind if requested_kind in COLLECTION_KINDS else detected
+                kind = requested_kind if requested_kind in kinds else detected
                 key = (prefix, kind, source)
                 if key in seen:
                     continue
@@ -4460,24 +4479,24 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None):
 
     title = str(course.get("fullname") or course_dir.name)
     identity = [(str(f["source"]), f["kind"], f["filename"], f["section"], f["title"], f["size"], f["mtime"]) for f in files]
-    revision = hashlib.sha256(json.dumps([title, missing, identity], ensure_ascii=False).encode("utf-8")).hexdigest()
+    revision = hashlib.sha256(json.dumps([title, missing, identity, kinds], ensure_ascii=False).encode("utf-8")).hexdigest()
     info = {"title": title, "folder": collections.name, "counts": counts, "missing": missing,
-            "size": total_bytes, "revision": revision}
+            "size": total_bytes, "revision": revision, "kinds": list(kinds)}
     return collections, files, info
 
 
-def preview_course_collection(course_dir: Path, overrides: dict | None = None) -> dict:
-    _, files, info = _course_collection_plan(course_dir, overrides)
-    info["kinds"] = list(COLLECTION_KINDS)
-    info["folders"] = {kind: [] for kind in COLLECTION_KINDS if kind in info["counts"]}
+def preview_course_collection(course_dir: Path, overrides: dict | None = None, sections=None) -> dict:
+    root, files, info = _course_collection_plan(course_dir, overrides, sections)
+    info["folders"] = {kind: [] for kind in info["kinds"] if kind in info["counts"] or kind not in COLLECTION_KINDS}
     for f in files:
-        info["folders"][f["kind"]].append({key: f[key] for key in ("key", "filename", "section", "title", "size")})
+        info["folders"][f["kind"]].append({**{key: f[key] for key in ("key", "filename", "section", "title", "size")},
+                                          "path": f["source"].relative_to(root.parent).as_posix()})
     return info
 
 
-def export_course_collection(course_dir: Path, revision: str | None = None, overrides: dict | None = None) -> dict:
+def export_course_collection(course_dir: Path, revision: str | None = None, overrides: dict | None = None, sections=None) -> dict:
     """Снимок скачанных файлов по типам с названиями разделов Moodle."""
-    collections, files, info = _course_collection_plan(course_dir, overrides)
+    collections, files, info = _course_collection_plan(course_dir, overrides, sections)
     if revision is not None and revision != info["revision"]:
         raise ValueError("Материалы курса изменились. Обновите предпросмотр перед сборкой.")
     if not files:
@@ -4487,7 +4506,7 @@ def export_course_collection(course_dir: Path, revision: str | None = None, over
              "HTML-страницы со связанными файлами полностью открываются из папки исходного курса.", ""]
     with tempfile.TemporaryDirectory(prefix=".сборка-", dir=fsp(collections)) as staging:
         payload = Path(staging) / "files"
-        for kind in info["counts"]:
+        for kind in (*info["counts"], *info["kinds"][len(COLLECTION_KINDS):]):
             fmkdir(payload / kind)
         for f in files:
             source, kind, filename = f["source"], f["kind"], f["filename"]
@@ -4527,7 +4546,7 @@ def _collection_match_key(filename: str, size: int) -> tuple[str, int]:
     return re.sub(r"( \([0-9]+\))+$", "", stem) + ext, size
 
 
-def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict):
+def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict, kinds):
     _, course_files, info = _course_collection_plan(course_dir)
     candidates = {}
     for file in files:
@@ -4553,25 +4572,37 @@ def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overr
         key = "new-" + file["key"]
         kind = overrides.get(key)
         added.append({**file, "key": key, "original": None, "source": str(source),
-                      "filename": file["base_filename"], "kind": kind if kind in COLLECTION_KINDS else file["kind"]})
+                      "filename": file["base_filename"], "kind": kind if kind in kinds else file["kind"]})
     return added, existing, info
 
 
-def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False):
+def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None):
     if name not in saved_course_collections(course_dir):
         raise ValueError("Подборка не найдена. Выберите её заново.")
     root = course_dir / search.COURSE_COLLECTIONS / name
     inventory = []
+    present_dirs = []
+    root_files = set()
     for folder, dirs, filenames in os.walk(fsp(root)):
         for entry in sorted(dirs + filenames):
             path = Path(folder) / entry
             if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
                 raise ValueError("В подборке есть ссылки на другие файлы или папки.")
             st = path.stat()
-            inventory.append((path.relative_to(Path(fsp(root))).as_posix(), st.st_size, st.st_mtime_ns))
+            rel = path.relative_to(Path(fsp(root)))
+            inventory.append((rel.as_posix(), st.st_size, st.st_mtime_ns))
+            if len(rel.parts) == 1:
+                if path.is_dir() and not entry.startswith("."):
+                    present_dirs.append(entry)
+                elif path.is_file():
+                    root_files.add(entry.casefold())
+
+    kinds = _collection_sections(sections, sorted(present_dirs))
+    if any(name.casefold() in root_files for name in (sections or [])):
+        raise ValueError("В подборке уже есть файл с таким именем.")
 
     files = []
-    names = {kind: set() for kind in COLLECTION_KINDS}
+    names = {kind: set() for kind in kinds}
     for path, size, _ in sorted(inventory):
         rel = PurePosixPath(path)
         if len(rel.parts) != 2 or rel.parts[0] not in names:
@@ -4582,11 +4613,11 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
             key = hashlib.sha256(path.encode("utf-8")).hexdigest()
             requested = overrides.get(key)
             files.append({"key": key, "original": path, "filename": rel.name, "size": size,
-                          "kind": requested if requested in COLLECTION_KINDS else kind})
+                          "kind": requested if requested in kinds else kind})
 
-    added, existing, course_info = _new_collection_files(course_dir, root, files, overrides) if check_new else ([], 0, {})
+    added, existing, course_info = _new_collection_files(course_dir, root, files, overrides, kinds) if check_new else ([], 0, {})
     files.extend(added)
-    folders = {kind: [] for kind in COLLECTION_KINDS}
+    folders = {kind: [] for kind in kinds}
     for f in files:
         kind, filename = f["kind"], f["filename"]
         if f["original"] is None or PurePosixPath(f["original"]).parts[0] != kind:
@@ -4597,36 +4628,41 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
                 counter += 1
             names[kind].add(filename.casefold())
             f["filename"] = filename
-        folders[kind].append({**{k: f[k] for k in ("key", "filename", "size")}, "new": f["original"] is None})
-    revision = hashlib.sha256(json.dumps([sorted(inventory), files, course_info.get("revision")],
+        source = root / f["original"] if f["original"] is not None else Path(f["source"])
+        folders[kind].append({**{k: f[k] for k in ("key", "filename", "size")},
+                              "path": source.relative_to(course_dir).as_posix(), "new": f["original"] is None})
+    revision = hashlib.sha256(json.dumps([sorted(inventory), files, course_info.get("revision"), kinds],
                                          ensure_ascii=False).encode("utf-8")).hexdigest()
-    info = {"title": course_dir.name, "folder": name, "kinds": list(COLLECTION_KINDS),
+    info = {"title": course_dir.name, "folder": name, "kinds": list(kinds),
             "missing": course_info.get("missing", 0), "added": len(added), "existing": existing,
             "size": sum(f["size"] for f in files), "revision": revision,
-            "folders": {kind: rows for kind, rows in folders.items() if rows},
+            "folders": {kind: rows for kind, rows in folders.items() if rows or kind not in COLLECTION_KINDS},
             "counts": {kind: len(rows) for kind, rows in folders.items() if rows}}
     return root, files, info
 
 
-def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check_new: bool = False) -> dict:
+def preview_saved_collection(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None) -> dict:
     with _COLLECTION_EDIT_LOCK:
-        return _saved_collection_plan(course_dir, name, overrides, check_new)[2]
+        return _saved_collection_plan(course_dir, name, overrides, check_new, sections)[2]
 
 
-def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision: str, check_new: bool = False) -> Path:
+def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision: str,
+                          check_new: bool = False, sections=None) -> Path:
     with _COLLECTION_EDIT_LOCK:
-        root, files, info = _saved_collection_plan(course_dir, name, overrides, check_new)
+        root, files, info = _saved_collection_plan(course_dir, name, overrides, check_new, sections)
         if info["revision"] != revision:
             raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
         moves = {f["original"]: f"{f['kind']}/{f['filename']}" for f in files if f["original"] is not None}
         moves = {old: new for old, new in moves.items() if old != new}
         added = [f for f in files if f["original"] is None]
-        if not moves and not added:
+        if not moves and not added and not sections:
             return root
         staging = Path(tempfile.mkdtemp(prefix=".редактирование-", dir=fsp(root.parent)))
         updated, backup = staging / "updated", staging / "original"
         try:
             shutil.copytree(fsp(root), fsp(updated))
+            for kind in sections or []:
+                fmkdir(updated / kind)
             for old, new in moves.items():
                 target = updated / new
                 fmkdir(target.parent)
@@ -4653,7 +4689,7 @@ def edit_saved_collection(course_dir: Path, name: str, overrides: dict, revision
                 lines.append(f"{f['kind']}/{f['filename']} — раздел «{f['section']}», материал «{f['title']}»")
             if lines:
                 write_text_atomic(index, "\n".join(lines) + "\n")
-            if _saved_collection_plan(course_dir, name, overrides, check_new)[2]["revision"] != revision:
+            if _saved_collection_plan(course_dir, name, overrides, check_new, sections)[2]["revision"] != revision:
                 raise ValueError("Подборка изменилась. Обновите предпросмотр перед сохранением.")
             os.rename(fsp(root), fsp(backup))
             try:
