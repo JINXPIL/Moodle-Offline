@@ -3390,8 +3390,12 @@ class Processor:
                         el[attr] = quote(posixpath.relpath(rec["path"], rel_html.parent.as_posix()))
                         if not is_img:
                             parts = pluginfile_parts(u)
-                            if parts and parts["component"] == "assignsubmission_file":
-                                rec["submission"] = True
+                            if parts:
+                                area = (parts["component"], parts["area"])
+                                if area == ("assignsubmission_file", "submission_files"):
+                                    rec["submission"] = True
+                                elif area[0] in ("mod_assign", "mod_resource", "mod_folder", "mod_page"):
+                                    rec["submission"] = False
                             attachments.append(rec)
                     else:
                         el[attr] = u
@@ -4403,9 +4407,9 @@ def _collection_special_kind(filename: str, owner, *, submission=False, assignme
     return None
 
 
-def _cached_submission_files(course_dir: Path, records: list) -> set[Path]:
-    """Распознать сданные файлы по ссылкам в сохранённой странице задания."""
-    paths = set()
+def _cached_assignment_files(course_dir: Path, records: list) -> dict[Path, bool]:
+    """В сохранённой странице Moodle один класс используется и в условии, и в ответе."""
+    paths = {}
     for record in records:
         rel = record.get("path")
         if not rel or Path(rel).suffix.lower() not in (".html", ".htm"):
@@ -4421,8 +4425,16 @@ def _cached_submission_files(course_dir: Path, records: list) -> set[Path]:
         for link in BeautifulSoup(html, PARSER).select(".fileuploadsubmission a[href]"):
             try:
                 url = urlparse(link["href"])
-                if not url.scheme and not url.netloc and url.path and not url.path.startswith("/"):
-                    paths.add((page.parent / unquote(url.path)).resolve())
+                if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+                    continue
+                path = (page.parent / unquote(url.path)).resolve()
+                if not path.is_relative_to(course_dir):
+                    continue
+                own = link.find_parent(class_=re.compile(r"^summary_assignsubmission_file(?:_|$)"))
+                if own is not None and own.find_parent(class_="submissionstatustable") is not None:
+                    paths[path] = True
+                else:
+                    paths.setdefault(path, False)
             except (OSError, ValueError, RuntimeError):
                 continue
     return paths
@@ -4469,8 +4481,9 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
         for item in section.get("items", []):
             saved_kind = item.get("kind")
             records = item.get("files", [])
-            assignment = item.get("modtype") == "assign"
-            submissions = _cached_submission_files(course_dir, records) if assignment else set()
+            modtype = item.get("modtype")
+            assignment = modtype == "assign"
+            attachment_origins = _cached_assignment_files(course_dir, records) if assignment else {}
             for record in records:
                 rel = record.get("path")
                 if not rel:
@@ -4485,8 +4498,10 @@ def _course_collection_plan(course_dir: Path, overrides: dict | None = None, sec
                 )
                 file_key = hashlib.sha256(json.dumps([section.get("number"), label, item.get("key"),
                                                       item.get("name"), rel], ensure_ascii=False).encode("utf-8")).hexdigest()
-                detected = _collection_special_kind(source.name, owner, assignment=assignment,
-                                                    submission=record.get("submission") is True or source in submissions) or detected
+                submitted = attachment_origins.get(source, record.get("submission"))
+                fallback_owner = owner if submitted is not False and (assignment or not modtype) else None
+                detected = _collection_special_kind(source.name, fallback_owner,
+                                                     assignment=assignment, submission=submitted is True) or detected
                 requested_kind = overrides.get(file_key)
                 kind = requested_kind if requested_kind in kinds else detected
                 key = (prefix, kind, source)
@@ -4581,8 +4596,7 @@ def _collection_match_key(filename: str, size: int) -> tuple[str, int]:
     return re.sub(r"( \([0-9]+\))+$", "", stem) + ext, size
 
 
-def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overrides: dict, kinds, user_name: str):
-    _, course_files, info = _course_collection_plan(course_dir, user_name=user_name)
+def _compare_collection_files(root: Path, files: list[dict], course_files: list[dict], overrides: dict, kinds):
     candidates = {}
     for file in files:
         key = _collection_match_key(file["filename"], file["size"])
@@ -4595,20 +4609,24 @@ def _new_collection_files(course_dir: Path, root: Path, files: list[dict], overr
                 hashes[path] = hashlib.file_digest(stream, "sha256").digest()
         return hashes[path]
 
-    added, existing = [], 0
+    added, existing, categories = [], 0, {}
     for file in course_files:
         source = file["source"]
         match_key = _collection_match_key(file["base_filename"], file["size"])
         same_name_and_size = candidates.setdefault(match_key, [])
-        if any(digest(source) == digest(other) for other in same_name_and_size):
+        copies = [other for other in same_name_and_size if digest(source) == digest(other)]
+        if copies:
             existing += 1
+            for other in copies:
+                if other.is_relative_to(root):
+                    categories.setdefault(other.relative_to(root).as_posix(), set()).add(file["kind"])
             continue
         same_name_and_size.append(source)
         key = "new-" + file["key"]
         kind = overrides.get(key)
         added.append({**file, "key": key, "original": None, "source": str(source),
                       "filename": file["base_filename"], "kind": kind if kind in kinds else file["kind"]})
-    return added, existing, info
+    return added, existing, categories
 
 
 def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_new: bool = False, sections=None,
@@ -4639,7 +4657,6 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
 
     files = []
     recategorized = 0
-    owner = _collection_owner_pattern(user_name) if check_categories else None
     names = {kind: set() for kind in kinds}
     for path, size, _ in sorted(inventory):
         rel = PurePosixPath(path)
@@ -4649,20 +4666,31 @@ def _saved_collection_plan(course_dir: Path, name: str, overrides: dict, check_n
         names[kind].add(rel.name.casefold())
         if (root / path).is_file():
             key = hashlib.sha256(path.encode("utf-8")).hexdigest()
-            requested = overrides.get(key)
-            suggested = None
-            if check_categories and kind in KINDS:
-                # Префикс учебной недели не участвует в распознавании имени файла.
-                suggested = _collection_special_kind(rel.name.partition(" — ")[2] or rel.name, owner)
-            target = requested if requested in kinds else suggested or kind
-            suggested_move = suggested is not None and target == suggested
-            recategorized += int(suggested_move)
-            files.append({"key": key, "original": path, "filename": rel.name, "size": size,
-                          "kind": target, "previous_section": kind if suggested_move else ""})
+            files.append({"key": key, "original": path, "filename": rel.name, "size": size, "kind": kind})
 
-    added, existing, course_info = (
-        _new_collection_files(course_dir, root, files, overrides, kinds, user_name) if check_new else ([], 0, {})
-    )
+    added, existing, course_info, categories = [], 0, {}, {}
+    if check_new or (check_categories and fexists(course_dir / COURSE_JSON)):
+        _, course_files, course_info = _course_collection_plan(course_dir, user_name=user_name)
+        added, existing, categories = _compare_collection_files(root, files, course_files, overrides, kinds)
+        if not check_new:
+            added = []
+    for file in files:
+        kind = file["kind"]
+        requested = overrides.get(file["key"])
+        suggested = None
+        if check_categories and kind in (*KINDS, COLLECTION_REPORTS):
+            matches = categories.get(file["original"], set())
+            if len(matches) == 1:
+                detected, = matches
+                if kind == COLLECTION_REPORTS or detected in (COLLECTION_REPORTS, COLLECTION_WEB):
+                    suggested = detected
+            elif not matches and Path(file["filename"]).suffix.casefold() in (".html", ".htm"):
+                suggested = COLLECTION_WEB
+        target = requested if requested in kinds else suggested or kind
+        if suggested is not None and target == suggested and target != kind:
+            recategorized += 1
+            file["previous_section"] = kind
+        file["kind"] = target
     files.extend(added)
     folders = {kind: [] for kind in kinds}
     for f in files:
