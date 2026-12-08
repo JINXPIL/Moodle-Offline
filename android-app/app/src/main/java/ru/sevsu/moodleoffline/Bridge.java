@@ -2,6 +2,7 @@ package ru.sevsu.moodleoffline;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -15,6 +16,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
+import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
@@ -290,6 +292,21 @@ public final class Bridge {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    public static String downloadRestriction() {
+        PowerManager power = app.getSystemService(PowerManager.class);
+        if (power.isDeviceIdleMode() && !isBatteryExempt()) return "Android ограничивает сеть в режиме сна";
+        if (Build.VERSION.SDK_INT >= 28 && app.getSystemService(ActivityManager.class).isBackgroundRestricted()) {
+            return "Android ограничивает фоновую работу";
+        }
+        ConnectivityManager network = app.getSystemService(ConnectivityManager.class);
+        if (network.getActiveNetwork() == null) return "Нет подключения к сети";
+        if (network.isActiveNetworkMetered()
+                && network.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) {
+            return "Включена экономия трафика";
+        }
+        return "";
     }
 
     /** Показывает системное окно «не ограничивать работу приложения в фоне». */

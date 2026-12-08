@@ -205,16 +205,17 @@ class GuiReporter(mo.Reporter):
     def file_start(self, title, total, initial=0, quiet=False):
         now = time.monotonic()
         self.file = {"title": title, "total": total, "done": initial, "speed": 0.0, "_t": now, "_d": initial,
-                     "_last": initial, "quiet": quiet}
+                     "_last": initial, "_last_rx": now, "quiet": quiet}
 
     def file_progress(self, done):
         f = self.file
         if not f:
             return
+        now = time.monotonic()
         if done > f["_last"]:
             self.tot_bytes += done - f["_last"]
+            f["_last_rx"] = now
         f["_last"] = f["done"] = done
-        now = time.monotonic()
         if now - self._smp_t >= 0.5:
             self.samples.append((now, self.tot_bytes))
             self._smp_t = now
@@ -2393,6 +2394,7 @@ class App:
 
     def _android_download_progress(self, done: threading.Event, title: str):
         highest = 0
+        last_reported_delay = None
         while not done.wait(2):
             with self.lock:
                 if self.android_download_done is not done:
@@ -2408,8 +2410,18 @@ class App:
                 status = {"paused": "Пауза", "waiting_network": "Ожидаю сеть",
                           "waiting_window": "Тихие часы", "stopping": "Останавливаю…"}.get(state)
                 speed = overall.get("speed", 0) if not status and (not total or self.job_kind == "auto") else 0
+                file = self.rep.file
+                delay = None
+                if not speed and state in ("running", "waiting_network"):
+                    delay = android.download_restriction()
+                    if not delay and file and (file["total"] is not None or not file["quiet"]):
+                        if time.monotonic() - file["_last_rx"] >= 20:
+                            delay = "Жду данные от Moodle"
+                if delay and delay != last_reported_delay:
+                    self.rep.log(f"Фоновая загрузка: {delay}.")
+                last_reported_delay = delay
                 detail = f"{highest}% · {mo.hsize(speed)}/с"
-                label = status or self.auto_section
+                label = delay or status or (self.auto_section if speed else "Обрабатываю материалы")
                 if label:
                     detail += f" · {label}"
                 android.download_status(title, detail, highest)
