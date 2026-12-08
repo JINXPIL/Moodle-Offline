@@ -69,6 +69,7 @@ class CourseQueueTest(unittest.TestCase):
 
     def test_android_notification_tracks_auto_sections_and_waiting_network(self):
         state = self.enterContext(patch.object(gui.android, "download_status"))
+        self.enterContext(patch.object(gui.android, "download_restriction", return_value=""))
         event = Mock()
         event.wait.side_effect = [False, True]
         self.app.android_download_done = event
@@ -81,6 +82,22 @@ class CourseQueueTest(unittest.TestCase):
         self.app.rep.overall = lambda: {"pct": 50, "speed": 2048}
         self.app._android_download_progress(event, "Автообновление")
         state.assert_called_once_with("Автообновление", "50% · 0 Б/с · Ожидаю сеть", 50)
+
+    def test_android_notification_distinguishes_a_blocked_transfer(self):
+        state = self.enterContext(patch.object(gui.android, "download_status"))
+        restriction = self.enterContext(patch.object(gui.android, "download_restriction"))
+        event = Mock()
+        self.app.android_download_done = event
+        self.app.job_state = "running"
+        self.app.rep.file_start("Материалы.pdf", 1024)
+        self.app.rep.file["_last_rx"] -= 25
+        restriction.side_effect = ["", "Android ограничивает сеть в режиме сна"]
+        event.wait.side_effect = [False, False, True]
+        self.app._android_download_progress(event, "Загрузка материалов")
+        self.assertEqual([call.args[1] for call in state.call_args_list], [
+            "0% · 0 Б/с · Жду данные от Moodle",
+            "0% · 0 Б/с · Android ограничивает сеть в режиме сна",
+        ])
 
     def test_queue_runs_in_order_and_ignores_existing_selections(self):
         self.request([1])

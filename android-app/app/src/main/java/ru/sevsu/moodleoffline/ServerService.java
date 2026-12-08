@@ -8,11 +8,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 
 import com.chaquo.python.PyObject;
@@ -67,7 +69,7 @@ public class ServerService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, Bridge.CH_SERVICE) : new Notification.Builder(this);
         boolean downloading = !downloadTitle.isEmpty();
-        return b.setSmallIcon(R.drawable.ic_notify)
+        b.setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(downloading ? downloadTitle : "Moodle Offline работает")
                 .setContentText(downloading ? downloadText : "Слежение за Moodle и автообновление по вашему таймеру")
                 .setProgress(downloading ? 100 : 0, downloading ? downloadPercent : 0, false)
@@ -76,14 +78,26 @@ public class ServerService extends Service {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "Остановить", stopPi).build())
-                .build();
+                .setStyle(new Notification.BigTextStyle().bigText(downloading ? downloadText :
+                        "Слежение за Moodle и автообновление по вашему таймеру"))
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "Остановить", stopPi).build());
+        if (downloading && !Bridge.isBatteryExempt()) {
+            Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null));
+            PendingIntent settingsPi = PendingIntent.getActivity(this, 2, settings,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            b.addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify),
+                    "Работа в фоне", settingsPi).build());
+        }
+        return b.build();
     }
 
     private synchronized void promote() {
         Notification n = notification();
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        if (Build.VERSION.SDK_INT >= 29) {
+            int types = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+            if (!downloadTitle.isEmpty()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            startForeground(NOTE_ID, n, types);
         } else {
             startForeground(NOTE_ID, n);
         }
@@ -102,6 +116,7 @@ public class ServerService extends Service {
 
     private synchronized boolean updateDownload(String title, String text, int percent) {
         if (active != this) return false;
+        boolean modeChanged = downloadTitle.isEmpty() != title.isEmpty();
         if (title.isEmpty()) {
             if (downloadWakeLock != null && downloadWakeLock.isHeld()) downloadWakeLock.release();
         } else {
@@ -116,7 +131,8 @@ public class ServerService extends Service {
             downloadTitle = title;
             downloadText = text;
             downloadPercent = percent;
-            getSystemService(NotificationManager.class).notify(NOTE_ID, notification());
+            if (modeChanged) promote();
+            else getSystemService(NotificationManager.class).notify(NOTE_ID, notification());
         }
         return true;
     }

@@ -138,6 +138,10 @@ def download_status(title: str, text: str, percent: int) -> bool:
     return bool(is_apk() and _call("downloadStatus", title, text, percent))
 
 
+def download_restriction() -> str:
+    return str(_call("downloadRestriction", default="") or "") if is_apk() else ""
+
+
 # ── папки ────────────────────────────────────────────────────────────────────
 def shared_storage(home: Path) -> Path | None:
     """Общая память телефона. Termux: ~/storage/shared (после `termux-setup-storage`); .apk: корень памяти, если выдан доступ ко всем файлам."""
