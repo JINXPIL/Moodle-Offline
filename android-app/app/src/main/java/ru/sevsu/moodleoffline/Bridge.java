@@ -261,6 +261,10 @@ public final class Bridge {
     }
 
     // ── не давать телефону уснуть ────────────────────────────────────────────
+    public static boolean downloadStatus(String title, String text, int percent) {
+        return ServerService.downloadStatus(title, text, percent);
+    }
+
     public static synchronized boolean setWakeLock(boolean on) {
         try {
             if (on) {

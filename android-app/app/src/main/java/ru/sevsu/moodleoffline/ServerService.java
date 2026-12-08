@@ -1,6 +1,7 @@
 package ru.sevsu.moodleoffline;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
@@ -11,6 +12,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 
 import com.chaquo.python.PyObject;
@@ -26,8 +28,13 @@ public class ServerService extends Service {
     static final String ACTION_STOP = "ru.sevsu.moodleoffline.STOP";
     private static final int NOTE_ID = 1;
     private static final String TAG = "MoodleOffline";
+    private static volatile ServerService active;
 
     private Thread worker;
+    private PowerManager.WakeLock downloadWakeLock;
+    private String downloadTitle = "";
+    private String downloadText = "";
+    private int downloadPercent;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -40,7 +47,8 @@ public class ServerService extends Service {
             stopPython();
             return START_NOT_STICKY;
         }
-        goForeground("Moodle Offline работает", "Слежение за Moodle и автообновление по вашему таймеру");
+        active = this;
+        promote();
         boolean selftest = intent != null && intent.getBooleanExtra("selftest", false);
         synchronized (ServerState.class) {
             if (worker == null || !worker.isAlive()) {
@@ -52,24 +60,65 @@ public class ServerService extends Service {
         return START_STICKY;
     }
 
-    private void goForeground(String title, String text) {
+    private Notification notification() {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Intent stop = new Intent(this, ServerService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, Bridge.CH_SERVICE) : new Notification.Builder(this);
-        b.setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle(title)
-                .setContentText(text)
+        boolean downloading = !downloadTitle.isEmpty();
+        return b.setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle(downloading ? downloadTitle : "Moodle Offline работает")
+                .setContentText(downloading ? downloadText : "Слежение за Moodle и автообновление по вашему таймеру")
+                .setProgress(downloading ? 100 : 0, downloading ? downloadPercent : 0, false)
                 .setOngoing(true)
+                .setPriority(Notification.PRIORITY_LOW)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
                 .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "Остановить", stopPi).build());
-        Notification n = b.build();
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "Остановить", stopPi).build())
+                .build();
+    }
+
+    private synchronized void promote() {
+        Notification n = notification();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(NOTE_ID, n);
         }
+    }
+
+    public static boolean downloadStatus(String title, String text, int percent) {
+        ServerService service = active;
+        if (service == null) return false;
+        try {
+            return service.updateDownload(title, text, percent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Не удалось обновить состояние загрузки", e);
+            return false;
+        }
+    }
+
+    private synchronized boolean updateDownload(String title, String text, int percent) {
+        if (active != this) return false;
+        if (title.isEmpty()) {
+            if (downloadWakeLock != null && downloadWakeLock.isHeld()) downloadWakeLock.release();
+        } else {
+            if (downloadWakeLock == null) {
+                PowerManager power = getSystemService(PowerManager.class);
+                downloadWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MoodleOffline:download");
+                downloadWakeLock.setReferenceCounted(false);
+            }
+            if (!downloadWakeLock.isHeld()) downloadWakeLock.acquire();
+        }
+        if (!title.equals(downloadTitle) || !text.equals(downloadText) || percent != downloadPercent) {
+            downloadTitle = title;
+            downloadText = text;
+            downloadPercent = percent;
+            getSystemService(NotificationManager.class).notify(NOTE_ID, notification());
+        }
+        return true;
     }
 
     private void startWorker(final boolean selftest) {
@@ -124,7 +173,9 @@ public class ServerService extends Service {
     }
 
     @Override
-    public void onDestroy() {
+    public synchronized void onDestroy() {
+        if (active == this) active = null;
+        if (downloadWakeLock != null && downloadWakeLock.isHeld()) downloadWakeLock.release();
         Bridge.setWakeLock(false);
         super.onDestroy();
     }
