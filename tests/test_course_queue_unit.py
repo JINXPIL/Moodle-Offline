@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import _root
 
@@ -50,6 +50,37 @@ class CourseQueueTest(unittest.TestCase):
 
     def wait_for(self, cid):
         self.assertTrue(self.started[cid].wait(5), f"course {cid} did not start")
+
+    def test_android_notification_progress_and_completion(self):
+        state = self.enterContext(patch.object(gui.android, "download_status"))
+        notify = self.enterContext(patch.object(gui.android, "notify"))
+        self.enterContext(patch.object(gui.android, "is_apk", return_value=True))
+        self.request([1])
+        self.wait_for(1)
+        done = self.app.android_download_done
+        self.assertIsNotNone(done)
+        state.assert_any_call("Загрузка материалов", "0% · 0 Б/с · Подготовка", 0)
+        self.release[1].set()
+        self.app.job_thread.join(5)
+        self.assertTrue(done.is_set())
+        state.assert_called_with("", "", 0)
+        self.assertEqual(notify.call_args.args[0], "Загрузка завершена")
+        self.assertTrue(notify.call_args.args[1].startswith("100%"))
+
+    def test_android_notification_tracks_auto_sections_and_waiting_network(self):
+        state = self.enterContext(patch.object(gui.android, "download_status"))
+        event = Mock()
+        event.wait.side_effect = [False, True]
+        self.app.android_download_done = event
+        self.app.auto_download_progress = (1, 3)
+        self.app.auto_section = "Курсы"
+        self.app.job_kind = "auto"
+        self.app.job_state = "running"
+        self.app.job_hint = "waiting_network"
+        self.app.control = gui.mo.Control()
+        self.app.rep.overall = lambda: {"pct": 50, "speed": 2048}
+        self.app._android_download_progress(event, "Автообновление")
+        state.assert_called_once_with("Автообновление", "50% · 0 Б/с · Ожидаю сеть", 50)
 
     def test_queue_runs_in_order_and_ignores_existing_selections(self):
         self.request([1])

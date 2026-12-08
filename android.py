@@ -133,6 +133,11 @@ def wake_lock(on: bool) -> bool:
     return _run(["termux-wake-lock" if on else "termux-wake-unlock"], timeout=5)
 
 
+def download_status(title: str, text: str, percent: int) -> bool:
+    """Обновить постоянное уведомление APK. Пустой заголовок завершает загрузку."""
+    return bool(is_apk() and _call("downloadStatus", title, text, percent))
+
+
 # ── папки ────────────────────────────────────────────────────────────────────
 def shared_storage(home: Path) -> Path | None:
     """Общая память телефона. Termux: ~/storage/shared (после `termux-setup-storage`); .apk: корень памяти, если выдан доступ ко всем файлам."""

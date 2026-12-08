@@ -389,6 +389,8 @@ class App:
         self.wlock_at = -99.0
         self.auto_why = ""                      # почему автообновление пока не запущено (для подписи в окне)
         self.auto_section = ""
+        self.auto_download_progress = (0, 0)
+        self.android_download_done: threading.Event | None = None
         self.quiet_auto = False
         self.keep_running = ANDROID             # не выходить, когда страницу закрыли (на телефоне браузер часто в фоне)
         self.window_seen = False                # приложение .apk: окно уже запрашивало состояние (для проверки в эмуляторе)
@@ -663,6 +665,7 @@ class App:
             for index, key in enumerate(sections):
                 control.checkpoint()
                 self.auto_section = label = watch.SECTIONS[key]
+                self.auto_download_progress = (index, len(sections))
                 self.rep.log(f"Автообновление · {label}")
                 try:
                     result = self._auto_section(key, cfg)
@@ -717,6 +720,7 @@ class App:
                     self.rep.log(f"Автообновление: следующая попытка {nxt:%d.%m %H:%M}.")
             finally:
                 self.auto_section = ""
+                self.auto_download_progress = (0, 0)
                 self._finish_course_job(not control.stopped)
 
     def _auto_section(self, key, cfg):
@@ -2302,6 +2306,12 @@ class App:
                                       if self.settings.get("quiet_hours_on") and params.get("kind") != "transfer" else None)
             self.control.reporter = self.rep
             self.rep.reset()
+            if android.is_apk() and self.job_kind in ("full", "sync", "auto", "auto_sections"):
+                title = "Автообновление" if params.get("auto") or self.job_kind in ("auto", "auto_sections") else "Загрузка материалов"
+                done = self.android_download_done = threading.Event()
+                android.download_status(title, "0% · 0 Б/с · Подготовка", 0)
+                threading.Thread(target=self._android_download_progress, args=(done, title),
+                                 name="download-notification", daemon=True).start()
         self.job_thread = threading.Thread(target=self._job, args=(params,), daemon=True)
         self.job_thread.start()
         return {"ok": True}
@@ -2362,7 +2372,7 @@ class App:
             except Exception as e:   # уведомления не должны ломать итог загрузки
                 sent = {}
                 self.rep.log(f"Уведомления о новом не отправлены: {mo.describe_error(e)}", "warn")
-            if not managed and res.aborted != "stopped" and not (sent.get("toast") and res.aborted is None):
+            if not managed and not getattr(self, "android_download_done", None) and res.aborted != "stopped" and not (sent.get("toast") and res.aborted is None):
                 mo.notify(mo.APP_NAME, text, ok=res.aborted is None)
             if not managed and res.aborted != "stopped" and search.normalize(st.get("search"))["auto"]:
                 self.search_start()   # индекс поиска обновляется в фоне; загрузку это не задерживает
@@ -2370,7 +2380,7 @@ class App:
             msg = mo.describe_error(e)
             self.last_result = {"ok": False, "text": f"Ошибка: {msg}", "aborted": "error"}
             self.rep.log(f"Ошибка: {msg}", "error")
-            if not managed:
+            if not managed and not getattr(self, "android_download_done", None):
                 mo.notify(mo.APP_NAME, f"Ошибка: {msg}", ok=False)
             if auto and not managed:
                 watch.record_result(self.data_dir, False, f"Автообновление не вышло: {msg}", time.time())
@@ -2381,7 +2391,45 @@ class App:
             if not managed:
                 self._finish_course_job(bool(res is not None and self.last_result and self.last_result.get("ok")))
 
+    def _android_download_progress(self, done: threading.Event, title: str):
+        highest = 0
+        while not done.wait(2):
+            with self.lock:
+                if self.android_download_done is not done:
+                    return
+                overall = self.rep.overall() or {}
+                index, total = self.auto_download_progress
+                percent = overall.get("pct", 0)
+                if total:
+                    fraction = percent if self.job_kind == "auto" else 0
+                    percent = (index * 100 + fraction) / total
+                highest = max(highest, min(99, int(percent)))
+                state = self.job_status()
+                status = {"paused": "Пауза", "waiting_network": "Ожидаю сеть",
+                          "waiting_window": "Тихие часы", "stopping": "Останавливаю…"}.get(state)
+                speed = overall.get("speed", 0) if not status and (not total or self.job_kind == "auto") else 0
+                detail = f"{highest}% · {mo.hsize(speed)}/с"
+                label = status or self.auto_section
+                if label:
+                    detail += f" · {label}"
+                android.download_status(title, detail, highest)
+
     def _mark_job_idle(self):
+        if getattr(self, "android_download_done", None):
+            self.android_download_done.set()
+            self.android_download_done = None
+            android.download_status("", "", 0)
+            result = self.last_result or {}
+            if result.get("aborted") == "stopped" or (self.control and self.control.stopped):
+                title = "Загрузка остановлена"
+            elif result.get("partial") or result.get("failures"):
+                title = "Загрузка завершена с ошибками"
+            elif result.get("ok"):
+                title = "Загрузка завершена"
+            else:
+                title = "Не удалось завершить загрузку"
+            detail = result.get("text") or "Подробности в журнале загрузок."
+            android.notify(title, f"100% · {detail}" if title == "Загрузка завершена" else detail)
         self.job_finished = time.time()
         self.control = None
         self.job_state = "idle"
