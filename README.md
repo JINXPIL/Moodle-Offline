@@ -121,6 +121,6 @@
 ## Подробнее
 
 - [Исходный код JINXPIL/Moodle-Offline на GitHub](https://github.com/JINXPIL/Moodle-Offline) · [Лицензия MIT](LICENSE)
-- [История версий](CHANGELOG.md)
+- История версий [на русском](CHANGELOG.md) и [на английском](CHANGELOG.en.md).
 - [Подробное руководство по настройкам, запуску из исходников и устранению неполадок](https://github.com/JINXPIL/Moodle-Offline/blob/209fbdae7bcdffcc91515c3b72e3b12165594971/README.md) — архив прежнего README.
 - [Сообщить об ошибке или предложить улучшение](https://github.com/JINXPIL/Moodle-Offline/issues)
