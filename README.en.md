@@ -1,12 +1,12 @@
-# Moodle Offline — download Moodle courses for offline study
+# Moodle Offline by JINXPIL — Moodle course downloader for Windows and Android
 
 [Русский](README.md) · **English**
 
-**Moodle Offline** saves Moodle course materials to your computer or phone. Download a course ahead of time to read lectures and assignments offline, find a passage in a PDF, or collect files for exam preparation. It is designed for Sevastopol State University (SevSU) students and runs on Windows, Android, Linux, and macOS. The interface is in Russian.
+**Moodle Offline** is an open-source Moodle course downloader for Windows, Android, Linux, and macOS. It saves lectures, assignments, and attachments so you can read and search your course files without internet access. It was built for Sevastopol State University students (SevSU, `do.sevsu.ru`) and also offers a saved timetable, notes, and scheduled sync. The interface is in Russian.
 
-[Download the latest release](https://github.com/JINXPIL/Moodle-Offline/releases/latest) · [What's new](CHANGELOG.en.md)
+[Download Moodle Offline for Windows and Android](https://github.com/JINXPIL/Moodle-Offline/releases/latest) · [What's new](CHANGELOG.en.md)
 
-[Quick start](#download-and-get-started) · [Features](#features) · [Screenshots](#screenshots) · [Compatibility and data](#compatibility-and-data)
+[Quick start](#download-and-get-started) · [Features](#features) · [Screenshots](#screenshots) · [Compatibility and data](#compatibility-and-data) · [FAQ](#frequently-asked-questions)
 
 ## Download and get started
 
@@ -77,6 +77,20 @@ A **local MCP server** offers read-only access to selected data for compatible e
 
 ![Moodle Offline search results with matching excerpts from PDF, Word, and PowerPoint documents](docs/moodle-offline-search.png)
 
+## Frequently asked questions
+
+### How do I download Moodle course materials to my computer?
+
+Download `MoodleOffline.exe` on Windows, sign in to your Moodle account, select your courses, and click **«Скачать выбранные»** (Download selected). Lecture files, assignments, and attachments are saved to the folder you choose in Settings.
+
+### Where can I download the Moodle Offline APK for Android?
+
+Open the [latest Moodle Offline release](https://github.com/JINXPIL/Moodle-Offline/releases/latest), expand **Assets**, and select `MoodleOffline.apk`, the universal Android build.
+
+### What can I use when Moodle is down?
+
+After downloading a course, you can open saved lectures and course pages, search local files, and view a previously saved timetable. Sync and downloads of new materials require a connection to Moodle.
+
 ## Compatibility and data
 
 You can change the Moodle address. Basic downloads on another site depend on its Moodle version, sign-in flow, and course settings. Timetables, academic records, and sports electives use SevSU services. A personal timetable or academic record update requires access to the university portal.
@@ -85,6 +99,7 @@ Downloaded files and notes are stored on your device and remain available if Moo
 
 ## More information
 
+- [JINXPIL/Moodle-Offline source code on GitHub](https://github.com/JINXPIL/Moodle-Offline) · [MIT licence](LICENSE)
 - [Version history](CHANGELOG.en.md)
 - [Detailed guide to settings, running from source, and troubleshooting](https://github.com/JINXPIL/Moodle-Offline/blob/209fbdae7bcdffcc91515c3b72e3b12165594971/README.en.md) — archived from the previous README.
 - [Report an issue or suggest an improvement](https://github.com/JINXPIL/Moodle-Offline/issues)
