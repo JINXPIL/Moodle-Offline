@@ -15,6 +15,59 @@ Moodle Offline is built for students of Sevastopol State University (SevSU) and 
 
 ---
 
+<!-- github-releases:start -->
+## GitHub releases
+
+This section is synced from GitHub Releases. Dates are in UTC and summaries use the original language. Follow a version link for the full notes. The detailed history through 1.35.1 follows below.
+
+| Version | Date | Summary | Packages with SHA-256 |
+| --- | --- | --- | --- |
+| [v1.39.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.4) | 2026-12-08 | Объявлять передачу данных Android и показывать причину простоя | 7/8 · missing: macOS Apple Silicon |
+| [v1.39.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.3) | 2026-12-08 | Фоновые загрузки Android и прогресс в шторке | 8/8 |
+| [v1.39.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.2) | 2026-12-07 | Различать вложения к заданию и файлы сдачи Moodle | 8/8 |
+| [v1.39.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.1) | 2026-12-07 | Исправить WinError 5 при сохранении подборки | 8/8 |
+| [v1.39.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.0) | 2026-12-07 | Распознавать свои отчёты и веб-страницы в подборках | 8/8 |
+| [v1.38.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.9) | 2026-12-07 | Просматривать файлы и создавать свои разделы в подборках | 8/8 |
+| [v1.38.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.8) | 2026-12-07 | Редактировать уже собранные подборки материалов Добавлять новые файлы в сохранённую подборку | 8/8 |
+| [v1.38.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.7) | 2026-12-07 | Разворачивать предпросмотр, перетаскивать файлы и выделять сданные отчёты | 8/8 |
+| [v1.38.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.6) | 2026-12-07 | Разворачивать предпросмотр, перетаскивать файлы и выделять сданные отчёты | 8/8 |
+| [v1.38.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.5) | 2026-12-07 | Распознавать «Л-3» как лекцию и уточнять тип в предпросмотре | 8/8 |
+| [v1.38.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.4) | 2026-12-06 | Предпросмотр подборки материалов курса перед сборкой | 8/8 |
+| [v1.38.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.3) | 2026-12-06 | Добавить личный порядок и видимость курсов | 8/8 |
+| [v1.38.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.2) | 2026-12-06 | Собирать офлайн-материалы курса по типам и подписывать учебные недели | 8/8 |
+| [v1.38.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.1) | 2026-12-06 | Добавить увеличение полного обзора недели | 8/8 |
+| [v1.38.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.38.0) | 2026-12-06 | Вернуть четыре колонки и добавить обзор недели и вид ПК | 8/8 |
+| [v1.37.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.9) | 2026-12-06 | Подстраивать колонки расписания под масштаб на телефоне | 8/8 |
+| [v1.37.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.8) | 2026-12-06 | Показывать общие пары нескольких потоков один раз | 8/8 |
+| [v1.37.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.7) | 2026-12-03 | Ограничить повторы автообновления и уточнить статусы загрузки | 8/8 |
+| [v1.37.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.6) | 2026-12-03 | Исправить обновление на Windows и добавить установку из приложения на Android | 8/8 |
+| [v1.37.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.5) | 2026-12-03 | Убирать прогресс после остановки автообновления | 8/8 |
+| [v1.37.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.4) | 2026-12-02 | Ускорить синхронизацию курсов и не пересоздавать неизменившиеся страницы | 8/8 |
+| [v1.37.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.3) | 2026-12-02 | Показывать расписание группы при пропусках в личном расписании | 8/8 |
+| [v1.37.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.2) | 2026-12-02 | Показывать ход обновления расписания и сохранять пары до снимков PDF | 8/8 |
+| [v1.37.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.1) | 2026-12-02 | Искать отдельное расписание сессии СевГУ при пропусках в публичном источнике | 8/8 |
+| [v1.37.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.37.0) | 2026-12-01 | Добавлять, редактировать и восстанавливать источники расписания | 8/8 |
+| [v1.36.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.9) | 2026-12-01 | Исправить ошибочный переход при касании адреса расписания | 8/8 |
+| [v1.36.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.8) | 2026-12-01 | Открывать адреса источников расписания одним касанием на Android | 7/8 · missing: macOS Apple Silicon |
+| [v1.36.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.7) | 2026-12-01 | Перепроверять расписание СевГУ перед заменой офлайн-копии | 8/8 |
+| [v1.36.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.6) | 2026-12-01 | Исправить загрузку сессии СевГУ и проверку доступности Moodle | 7/8 · missing: macOS Apple Silicon |
+| [v1.36.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.5) | 2026-11-29 | Повторять экспорт PDF iSpring через другой браузер | 8/8 |
+| [v1.36.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.4) | 2026-11-29 | Список миниатюр страниц, слайдов и листов | 8/8 |
+| [v1.36.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.3) | 2026-11-29 | Переход к нужной странице, слайду или листу в просмотрщике | 8/8 |
+| [v1.36.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.2) | 2026-11-29 | Скачивание лекций iSpring и масштаб в полноэкранном просмотре | 8/8 |
+| [v1.36.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.1) | 2026-11-29 | Скачивать и обновлять выбранные разделы автоматически | 8/8 |
+| [v1.36.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.36.0) | 2026-11-29 | Удалять локальные данные другого аккаунта Moodle | 8/8 |
+| [v1.35.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.9) | 2026-11-29 | Фильтр группы в календаре и переключение аккаунтов Moodle | 8/8 |
+| [v1.35.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.8) | 2026-11-29 | Исправить прокрутку и фильтровать задания групп в «Что нового» | 8/8 |
+| [v1.35.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.7) | 2026-11-29 | Показывать названия курсов в очереди загрузок | 8/8 |
+| [v1.35.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.6) | 2026-11-29 | Добавлять курсы в очередь во время загрузки | 8/8 |
+| [v1.35.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.5) | 2026-11-29 | Улучшить просмотр PowerPoint и вписывание документов на ПК | 8/8 |
+| [v1.35.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.4) | 2026-11-28 | Добавить офлайн-просмотр PDF и офисных документов в Android | 8/8 |
+| [v1.35.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.3) | 2026-11-28 | Показать результат проверки связи и добавить масштаб PDF | 8/8 |
+| [v1.35.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.35.2) | 2026-11-26 | Исправить офлайн-просмотр PDF и iSpring, добавить ручную проверку Moodle | 8/8 |
+<!-- github-releases:end -->
+
+
 ## 1.35.1 — 2026-11-20
 
 **New**
