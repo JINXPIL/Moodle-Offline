@@ -27,6 +27,8 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 
 ## How Moodle Offline compares with Moodle and the Moodle app
 
+**Moodle on a computer.** Moodle discontinued its standalone Moodle Desktop app for Windows, macOS, and Linux in May 2021. Moodle now recommends opening your institution's site in a web browser on a computer. SevSU students can sign in at `do.sevsu.ru`, and Moodle Offline by JINXPIL offers a separate app for downloading and reading course materials offline. [Moodle Desktop — MoodleDocs](https://docs.moodle.org/en/Moodle_Desktop)
+
 **Moodle in a browser** can export a ZIP containing supported resources such as files, folders, and pages. This option depends on site and course settings and the user's download permissions. [Download course content — MoodleDocs](https://docs.moodle.org/en/Download_course_content)
 
 **The official Moodle app** can also download resources, sections, and whole courses. It lets students use supported activities offline and sync their changes when they reconnect. Offline quizzes, for example, depend on the quiz settings. [Moodle app offline features — MoodleDocs](https://docs.moodle.org/en/Moodle_app_offline_features)
