@@ -6,7 +6,7 @@
 
 [Download Moodle Offline for Windows and Android](https://github.com/JINXPIL/Moodle-Offline/releases/latest) · [What's new](CHANGELOG.en.md)
 
-[Quick start](#download-and-get-started) · [Features](#features) · [Screenshots](#screenshots) · [Compatibility and data](#compatibility-and-data) · [FAQ](#frequently-asked-questions)
+[Quick start](#download-and-get-started) · [Moodle comparison](#how-moodle-offline-compares-with-moodle-and-the-moodle-app) · [Features](#features) · [Screenshots](#screenshots) · [Compatibility and data](#compatibility-and-data) · [FAQ](#frequently-asked-questions)
 
 ## Download and get started
 
@@ -24,6 +24,23 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 3. Once the download finishes, open the course in the app or click **«Папка курса»** (Course folder). Use **«Синхронизация»** (Sync) to fetch new files.
 
 ![Moodle Offline window](docs/screenshot.png)
+
+## How Moodle Offline compares with Moodle and the Moodle app
+
+**Moodle in a browser** can export a ZIP containing supported resources such as files, folders, and pages. This option depends on site and course settings and the user's download permissions. [Download course content — MoodleDocs](https://docs.moodle.org/en/Download_course_content)
+
+**The official Moodle app** can also download resources, sections, and whole courses. It lets students use supported activities offline and sync their changes when they reconnect. Offline quizzes, for example, depend on the quiz settings. [Moodle app offline features — MoodleDocs](https://docs.moodle.org/en/Moodle_app_offline_features)
+
+**Moodle Offline by JINXPIL is a better fit when you want to work with course materials as files on your own device.**
+
+| Task | What Moodle Offline offers |
+| --- | --- |
+| Gather lecture files for an exam | Group copies of lectures, practicals, labs, and your submissions into folders. The preview shows the course section, and you can edit a saved collection or add to it later. |
+| Find a topic without knowing the file name | Offline search finds matching passages across courses in supported PDFs, Word documents, PowerPoint presentations, Excel spreadsheets, and saved pages. |
+| Keep a local folder up to date | Sync checks files on disk and downloads new or changed materials. Choose courses, download rules, and a schedule, and optionally keep earlier versions of replaced files. |
+| Move materials from a computer to a phone | Files live in the folder you choose. Transfer materials and notes over a local network or in a ZIP file. You can also save a SevSU timetable for offline use and export it to `.ics`. |
+
+Use your university's Moodle site or the official Moodle app to submit assignments, attempt quizzes, and participate in discussions. Moodle Offline saves materials that your account has access to.
 
 ## Features
 
