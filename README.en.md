@@ -2,18 +2,11 @@
 
 [Русский](README.md) · **English**
 
-**Moodle Offline** lets you download Moodle course materials to your computer or phone and open them without an internet connection. Search downloaded lectures, read assignments, and view a saved SevSU timetable. The app runs on Windows, Android, Linux, and macOS, with a Russian-language interface.
+**Moodle Offline** saves Moodle course materials to your computer or phone. Download a course ahead of time to read lectures and assignments offline, find a passage in a PDF, or collect files for exam preparation. It is designed for Sevastopol State University (SevSU) students and runs on Windows, Android, Linux, and macOS. The interface is in Russian.
 
 [Download the latest release](https://github.com/JINXPIL/Moodle-Offline/releases/latest) · [What's new](CHANGELOG.en.md)
 
-![Moodle Offline window](docs/screenshot.png)
-
-## What it does
-
-- Saves lectures, slides, assignments, pages, and books by course and section. You can search and open downloaded materials offline.
-- Groups copies into folders for lectures, practicals, labs, your submissions, and web pages. You can review the folders before saving, create your own, and edit or add to an existing collection.
-- Shows the SevSU timetable, deadlines, grades, and electives. The **What's new** tab lists course updates.
-- Can refresh downloaded courses on a timer. You can move materials and notes between devices over Wi-Fi or in a ZIP file.
+[Quick start](#download-and-get-started) · [Features](#features) · [Screenshots](#screenshots) · [Compatibility and data](#compatibility-and-data)
 
 ## Download and get started
 
@@ -30,6 +23,48 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 2. Under **«Курсы»** (Courses), select the courses you want and click **«Скачать выбранные»** (Download selected). You can choose a download folder in Settings.
 3. Once the download finishes, open the course in the app or click **«Папка курса»** (Course folder). Use **«Синхронизация»** (Sync) to fetch new files.
 
+![Moodle Offline window](docs/screenshot.png)
+
+## Features
+
+### Download and sync courses
+
+- **What it saves.** Files and folders, lecture slides, pages and books, assignment instructions and attachments, quiz descriptions and completed attempts, and IMS/SCORM materials. Access depends on your Moodle account permissions.
+- **How files are organised.** Keep the course sections or group materials by activity type. Configure file names and download rules, keep older copies of replaced files, and create course archives.
+- **How syncing works.** Sync checks the files on your device and downloads new or changed materials. Interrupted downloads can resume where the server supports it.
+- **Download controls.** See the queue, current file, progress, speed, errors, and activity log. Pause, skip a file, or stop the job. The Android app shows progress and the final result in system notifications.
+- **Scheduled updates.** Choose courses and areas to refresh, the interval, retry timing, and allowed hours. Moodle Offline can monitor Moodle availability and alert you when it comes back.
+
+### Read, search, and organise materials
+
+- **Course viewer.** Browse course sections, assignments, and attachments from one window. Preview saved PDFs, supported Office documents, and web pages. Compatible lecture packages offer a table of contents and HTML or PDF export.
+- **Offline search.** Search file names and text inside supported PDFs, Word documents, PowerPoint presentations, Excel spreadsheets, and saved pages. Filter by course or file type and jump to a matching passage, page, or slide where available.
+- **Material collections.** Group copies into lectures, practicals, labs, submitted work, web pages, or folders of your own. Preview files, drag them between folders, or choose a destination from the list. You can edit a saved collection and add new files later. The course folders keep their originals.
+
+### SevSU study tools
+
+| Area | What it offers |
+| --- | --- |
+| **Timetable** | Personal and group timetables, with day, week, month, and list views. Filter by subgroup or class type, save a selected period, configure sources, print, export to `.ics`, or share a group timetable as a file. |
+| **Calendar** | Classes and Moodle deadlines in one agenda, with reminders, completion marks, and `.ics` export. |
+| **What's new** | A feed of new or replaced files, announcements, grades, and deadline changes, with device notifications and optional Telegram or webhook delivery. |
+| **Academic record** | A saved copy from the SevSU portal, with grades by semester, a grade average, and credits. |
+| **Electives** | Main and backup choices, available places, allocation results, and class sign-ups where supported by the university site. |
+
+### Notes, settings, and device transfer
+
+- **Notes.** Keep a general notebook or add notes linked to a course. Attach photos, PDFs, or other files. Notes are stored in Markdown and included in search.
+- **Multiple Moodle accounts.** Add accounts and switch between profiles with separate settings and saved courses.
+- **Interface options.** Light and dark themes, per-view settings, and control over tab order and visibility. Reorder courses or hide them from the main list.
+- **Transfer between devices.** Move materials and notes in a ZIP file or over a local network with a QR code. You can choose your download folder and check for app updates in Settings.
+- **Command-line tools.** Download and sync courses, update the search index, search files, save timetables, or monitor Moodle from a terminal.
+
+### AI and external tools
+
+With your own AI provider key, you can ask questions about downloaded materials, get links back to passages, summarise files, or generate practice questions. Requests send the context needed for the answer to your selected provider.
+
+A **local MCP server** offers read-only access to selected data for compatible external tools. It is off by default.
+
 ## Screenshots
 
 *Examples shown with a demo course.*
@@ -44,9 +79,9 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 
 ## Compatibility and data
 
-You can change the Moodle address. Compatibility with other institutions depends on their Moodle version and settings. The timetable, academic record, and sports electives use SevSU services.
+You can change the Moodle address. Basic downloads on another site depend on its Moodle version, sign-in flow, and course settings. Timetables, academic records, and sports electives use SevSU services. A personal timetable or academic record update requires access to the university portal.
 
-Materials are stored on your device. AI and notifications through external services are optional and can be enabled in Settings.
+Downloaded files and notes are stored on your device and remain available if Moodle goes offline. AI and external notifications are enabled separately. On Android, downloads with the screen off depend on system background and network restrictions.
 
 ## More information
 
