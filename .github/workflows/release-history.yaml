@@ -1,0 +1,63 @@
+name: release-history
+
+on:
+  release:
+    types: [published, edited, unpublished, deleted]
+  workflow_run:
+    workflows: [build-exe, build-desktop, build-apk]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-history.yaml
+      - scripts/update_release_history.py
+  schedule:
+    # Asset changes made directly on GitHub can be picked up here as well.
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-history
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'push' &&
+         startsWith(github.event.workflow_run.head_branch, 'v'))) &&
+      (github.event_name != 'workflow_dispatch' ||
+        github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Update the Russian and English changelogs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin "$DEFAULT_BRANCH"
+            git checkout --detach FETCH_HEAD
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp \
+              | jq 'add' > "$RUNNER_TEMP/releases.json"
+            python scripts/update_release_history.py "$RUNNER_TEMP/releases.json" --repository "$GITHUB_REPOSITORY"
+            git add -- CHANGELOG.md CHANGELOG.en.md
+            if git diff --cached --quiet; then
+              exit 0
+            fi
+            git commit -m "Sync changelogs with GitHub Releases"
+            if git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"; then
+              exit 0
+            fi
+          done
+          exit 1
