@@ -1,8 +1,8 @@
-# Moodle Offline
+# Moodle Offline — download Moodle courses for offline study
 
 [Русский](README.md) · **English**
 
-Moodle Offline downloads materials from selected Moodle courses so you can open them without an internet connection. It is designed for Sevastopol State University (SevSU) students and runs on Windows, Android, Linux, and macOS. The interface is in Russian.
+**Moodle Offline** lets you download Moodle course materials to your computer or phone and open them without an internet connection. Search downloaded lectures, read assignments, and view a saved SevSU timetable. The app runs on Windows, Android, Linux, and macOS, with a Russian-language interface.
 
 [Download the latest release](https://github.com/JINXPIL/Moodle-Offline/releases/latest) · [What's new](CHANGELOG.en.md)
 
@@ -15,7 +15,7 @@ Moodle Offline downloads materials from selected Moodle courses so you can open 
 - Shows the SevSU timetable, deadlines, grades, and electives. The **What's new** tab lists course updates.
 - Can refresh downloaded courses on a timer. You can move materials and notes between devices over Wi-Fi or in a ZIP file.
 
-## Getting started
+## Download and get started
 
 Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/latest) and choose your download under **Assets**.
 
@@ -29,6 +29,18 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 1. Open the app and sign in to your Moodle account. The SevSU address (`https://do.sevsu.ru`) is already filled in.
 2. Under **«Курсы»** (Courses), select the courses you want and click **«Скачать выбранные»** (Download selected). You can choose a download folder in Settings.
 3. Once the download finishes, open the course in the app or click **«Папка курса»** (Course folder). Use **«Синхронизация»** (Sync) to fetch new files.
+
+## Screenshots
+
+*Examples shown with a demo course.*
+
+### Moodle course collections
+
+![Moodle course collection preview with lectures, practicals, labs, submitted work, and web pages](docs/moodle-course-collections.png)
+
+### Offline search across downloaded course files
+
+![Moodle Offline search results with matching excerpts from PDF, Word, and PowerPoint documents](docs/moodle-offline-search.png)
 
 ## Compatibility and data
 
