@@ -77,14 +77,36 @@ svg{flex:none}
 .collection-handle{touch-action:none;cursor:grab}
 .collection-dragging .collection-handle{cursor:grabbing}
 #cvCollectionTree .collection-kind{width:auto;max-width:100%;padding:4px 8px}
-#cvCollectionDialog,#courseLayoutDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
-.cl-controls,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.cl-controls .txt{flex:1 1 165px;min-width:0}
-.cl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
-.cl-row>div:first-child{flex:1 1 190px;overflow-wrap:anywhere}
-.cl-row small{display:block;color:var(--muted)}
+#cvCollectionDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
+#courseLayoutDialog{box-sizing:border-box;width:min(820px,calc(100% - 24px));max-height:none;overflow:hidden;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:0}
+.cl-panel{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:min(720px,88dvh)}
+.cl-head,.cl-foot{padding:14px 16px}
+.cl-head{border-bottom:1px solid var(--line)}
+#courseLayoutQuery{width:100%;margin-bottom:10px}
+.cl-filters,.cl-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cl-filters .chip{display:inline-flex;align-items:center;gap:6px}
+.cl-count{display:inline-grid;place-items:center;min-width:1.55em;padding:1px 5px;border-radius:999px;background:var(--line);color:var(--text);font-size:11px;font-variant-numeric:tabular-nums}
+.cl-filters .chip.on .cl-count{background:#0003;color:inherit}
+#courseLayoutList{overflow:auto;overscroll-behavior:contain;padding:0 16px 14px}
+.cl-group h3{display:flex;align-items:center;gap:8px;margin:0;padding:14px 0 7px;font-size:13px}
+.cl-group .hint{margin:0 0 8px}
+.cl-group[data-group="pinned"] h3{color:var(--accent)}
+.cl-group[data-group="personal"] h3,.cl-group[data-group="moodle"] h3{color:var(--muted)}
+.cl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:5px}
+.cl-row:last-child{margin-bottom:0}
+.cl-row>div:first-child{flex:1 1 230px;min-width:0;overflow-wrap:anywhere}
+.cl-row small{display:block;color:var(--muted);margin-top:3px}
 .cl-actions .btn{min-height:36px}
-@media(max-width:700px){.cl-actions .btn{min-height:44px}}
+.cl-actions .cl-arrow{width:36px;padding:0}
+.cl-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line)}
+.cl-foot .hint{margin:0;flex:1 1 200px}
+@media(max-width:700px){
+  .cl-head,.cl-foot{padding:10px 12px}
+  #courseLayoutList{padding-inline:12px}
+  .cl-filters .chip{min-height:38px;padding-inline:8px}
+  .cl-actions .btn{min-height:44px}
+  .cl-actions .cl-arrow{width:44px}
+}
 .account-head,.account-row,.account-actions{display:flex;align-items:center;gap:8px}
 .account-head{justify-content:space-between;margin-bottom:12px}
 .account-head h2{margin:0;font-size:18px}
@@ -1801,13 +1823,22 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div id="courseCardActions"></div>
 </dialog>
 <dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
-  <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose">Готово</button></div>
-  <div class="cl-controls">
-    <input class="txt" id="courseLayoutQuery" type="search" aria-label="Найти курс для настройки" placeholder="Найти курс">
-    <button class="btn" id="courseLayoutReset">Сбросить список</button>
+  <div class="cl-panel">
+    <header class="cl-head">
+      <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose" autofocus>Готово</button></div>
+      <input class="txt" id="courseLayoutQuery" type="search" aria-label="Найти курс в выбранном списке" placeholder="Найти курс">
+      <div class="cl-filters" id="courseLayoutFilters" role="group" aria-label="Список курсов">
+        <button class="chip on" data-course-filter="visible" aria-pressed="true" aria-controls="courseLayoutList">Видимые <span class="cl-count"></span></button>
+        <button class="chip" data-course-filter="pinned" aria-pressed="false" aria-controls="courseLayoutList">Закреплённые <span class="cl-count"></span></button>
+        <button class="chip" data-course-filter="hidden" aria-pressed="false" aria-controls="courseLayoutList">Скрытые <span class="cl-count"></span></button>
+      </div>
+    </header>
+    <div id="courseLayoutList" role="region" aria-label="Курсы"></div>
+    <footer class="cl-foot">
+      <p class="hint" id="courseLayoutHint" role="status">Изменения сохраняются сразу</p>
+      <button class="btn ghost" id="courseLayoutReset">Сбросить настройки списка</button>
+    </footer>
   </div>
-  <p class="hint">Стрелки меняют порядок, закреплённые курсы идут первыми. Скрытые можно вернуть здесь или во вкладке «Скрытые».</p>
-  <div id="courseLayoutList"></div>
 </dialog>
 <dialog id="accountsDialog" aria-labelledby="accountsTitle">
   <div class="account-head"><h2 id="accountsTitle">Аккаунты Moodle</h2><button class="btn" id="accountsClose">Закрыть</button></div>
@@ -2681,6 +2712,9 @@ $("#courseCardActions").onclick = e => {
   if (action !== "structure") $("#grid .card[data-id='" + id + "'] .course-more")?.focus();
 };
 const courseLayoutList = $("#courseLayoutList");
+const courseLayoutFilters = $("#courseLayoutFilters");
+const courseLayoutQuery = $("#courseLayoutQuery");
+let courseLayoutFilter = "visible";
 function saveCourseLayout(){
   try { localStorage.setItem(COURSE_LAYOUT_KEY, JSON.stringify(courseLayout)); } catch (e) {}
 }
@@ -2691,34 +2725,81 @@ function toggleCourseLayout(key, id){
   renderGrid();
   if (courseLayoutDialog.open) renderCourseLayout();
 }
-function layoutCourses(){
-  const q = $("#courseLayoutQuery").value.trim().toLowerCase();
-  return sortCourses(courses).filter(c => courseMatches(c, q));
+const COURSE_LAYOUT_GROUPS = {
+  pinned: "Закреплённые", current: "Текущие", past: "Прошлые", future: "Будущие",
+  personal: "Скрытые вами", moodle: "Скрытые в Moodle"
+};
+function courseLayoutGroup(c){
+  if (personallyHidden(c)) return "personal";
+  if (c.hidden) return "moodle";
+  if (isPinned(c)) return "pinned";
+  return c.past ? "past" : c.future ? "future" : "current";
+}
+function courseLayoutGroups(all){
+  const keys = {
+    visible: ["pinned", "current", "past", "future"], pinned: ["pinned"], hidden: ["personal", "moodle"]
+  }[courseLayoutFilter];
+  const q = courseLayoutQuery.value.trim().toLowerCase();
+  return keys.map(key => ({key, list: all.filter(c => courseLayoutGroup(c) === key && courseMatches(c, q))}));
 }
 function renderCourseLayout(){
-  const list = layoutCourses();
-  courseLayoutList.innerHTML = list.map((c, i) => {
-    const pinned = isPinned(c), hidden = personallyHidden(c);
-    const status = hidden ? "Скрыт у меня" : c.hidden ? "Скрыт в Moodle" : c.past ? "Прошлый" : "Текущий";
-    const movable = neighbor => neighbor && pinned === isPinned(neighbor);
-    return `<div class="cl-row" data-course-layout-id="${c.id}"><div><b>${esc(c.fullname)}</b><small>${status}</small></div>
-      <div class="cl-actions">
-        <button class="btn" data-course-action="up" aria-label="Выше: ${esc(c.fullname)}" ${movable(list[i-1]) ? "" : "disabled"}>↑</button>
-        <button class="btn" data-course-action="down" aria-label="Ниже: ${esc(c.fullname)}" ${movable(list[i+1]) ? "" : "disabled"}>↓</button>
-        <button class="btn" data-course-action="pinned">${pinned ? "Открепить" : "Закрепить"}</button>
-        <button class="btn" data-course-action="hidden">${hidden ? "Вернуть" : "Скрыть"}</button>
-      </div></div>`;
-  }).join("") || '<div class="empty">Курсы не найдены.</div>';
+  const all = sortCourses(courses);
+  const hidden = all.filter(c => c.hidden || personallyHidden(c)).length;
+  const counts = {visible: all.length - hidden, pinned: all.filter(c => courseLayoutGroup(c) === "pinned").length, hidden};
+  for (const button of courseLayoutFilters.querySelectorAll("button")) {
+    const filter = button.dataset.courseFilter;
+    const active = filter === courseLayoutFilter;
+    button.classList.toggle("on", active);
+    button.setAttribute("aria-pressed", active);
+    button.querySelector(".cl-count").textContent = counts[filter];
+  }
+  const sections = courseLayoutGroups(all).filter(({list}) => list.length);
+  courseLayoutList.innerHTML = sections.map(({key, list}) => {
+    const rows = list.map((c, i) => {
+      const name = esc(c.fullname);
+      const status = key === "pinned" ? (c.past ? "Прошлый" : c.future ? "Будущий" : "Текущий") : "";
+      const detail = [status, c.category].filter(Boolean).map(esc).join(" · ");
+      let actions = "";
+      if (key === "personal") {
+        actions = c.hidden
+          ? '<button class="btn" data-course-action="hidden">Снять моё скрытие</button>'
+          : '<button class="btn primary" data-course-action="hidden">Вернуть в список</button>';
+      } else if (key !== "moodle") {
+        actions = `
+          <button class="btn cl-arrow" data-course-action="up" aria-label="Переместить выше: ${name}" title="Выше" ${i ? "" : "disabled"}>↑</button>
+          <button class="btn cl-arrow" data-course-action="down" aria-label="Переместить ниже: ${name}" title="Ниже" ${i + 1 < list.length ? "" : "disabled"}>↓</button>
+          <button class="btn" data-course-action="pinned">${key === "pinned" ? "Открепить" : "Закрепить"}</button>
+          <button class="btn ghost" data-course-action="hidden">Скрыть</button>`;
+      }
+      return `<div class="cl-row" data-course-layout-id="${c.id}"><div><b>${name}</b>${detail ? `<small>${detail}</small>` : ""}</div>
+        ${actions ? `<div class="cl-actions">${actions}</div>` : ""}</div>`;
+    }).join("");
+    return `<section class="cl-group" data-group="${key}"><h3>${COURSE_LAYOUT_GROUPS[key]} <span class="cl-count">${list.length}</span></h3>
+      ${key === "moodle" ? '<p class="hint">Видимость этих курсов задана на сайте Moodle.</p>' : ""}${rows}</section>`;
+  }).join("") || `<div class="empty">${courseLayoutQuery.value.trim() ? "Курсы по этому запросу не найдены." :
+    {visible: "В списке нет видимых курсов.", pinned: "Закреплённых курсов пока нет.", hidden: "Скрытых курсов нет."}[courseLayoutFilter]}</div>`;
 }
-$("#courseLayoutOpen").onclick = () => { $("#courseLayoutQuery").value = ""; renderCourseLayout(); courseLayoutDialog.showModal(); };
+function refreshCourseLayoutList(){
+  courseLayoutList.scrollTop = 0;
+  $("#courseLayoutHint").textContent = "Изменения сохраняются сразу";
+  renderCourseLayout();
+}
+$("#courseLayoutOpen").onclick = () => { courseLayoutQuery.value = ""; refreshCourseLayoutList(); courseLayoutDialog.showModal(); };
 $("#courseLayoutClose").onclick = () => courseLayoutDialog.close();
-$("#courseLayoutQuery").oninput = renderCourseLayout;
+courseLayoutQuery.oninput = refreshCourseLayoutList;
+courseLayoutFilters.onclick = e => {
+  const button = e.target.closest("[data-course-filter]");
+  if (!button) return;
+  courseLayoutFilter = button.dataset.courseFilter;
+  refreshCourseLayoutList();
+};
 $("#courseLayoutReset").onclick = () => {
   if (!confirm("Вернуть скрытые вами курсы и сбросить их порядок и закрепление?")) return;
   courseLayout = {hidden: [], pinned: [], order: []};
   saveCourseLayout();
   if (vGet("courses", "sort") === "manual") vSet("courses", "sort", "def");
   renderGrid();
+  $("#courseLayoutHint").textContent = "Настройки списка сброшены";
   renderCourseLayout();
 };
 function moveCourseLayout(id, action, list){
@@ -2840,11 +2921,23 @@ courseLayoutList.onclick = e => {
   const button = e.target.closest("[data-course-action]");
   if (!button) return;
   const action = button.dataset.courseAction;
-  const id = Number(button.closest("[data-course-layout-id]").dataset.courseLayoutId);
+  const selectedRow = button.closest("[data-course-layout-id]");
+  const id = Number(selectedRow.dataset.courseLayoutId);
+  const course = courses.find(c => c.id === id);
+  if (!course) return;
+  const group = selectedRow.closest("[data-group]").dataset.group;
+  const list = courseLayoutGroups(sortCourses(courses)).find(g => g.key === group).list;
+  const i = list.findIndex(c => c.id === id);
+  const nextId = list[i + 1]?.id ?? list[i - 1]?.id;
   if (action === "hidden" || action === "pinned") toggleCourseLayout(action, id);
-  else moveCourseLayout(id, action, layoutCourses());
+  else moveCourseLayout(id, action, list);
+  $("#courseLayoutHint").textContent = action === "hidden" ? (personallyHidden(course) ? "Курс перенесён в «Скрытые»" :
+    course.hidden ? "Ваше скрытие снято. Курс скрыт в Moodle." : "Курс возвращён в «Видимые»") :
+    action === "pinned" ? (isPinned(course) ? "Курс закреплён" : "Курс откреплён") : "Порядок сохранён";
   const row = courseLayoutList.querySelector(`[data-course-layout-id="${id}"]`);
-  (row?.querySelector(`[data-course-action="${action}"]:not(:disabled)`) || row?.querySelector("button:not(:disabled)"))?.focus();
+  const nextRow = courseLayoutList.querySelector(`[data-course-layout-id="${nextId}"]`);
+  (row?.querySelector(`[data-course-action="${action}"]:not(:disabled)`) || row?.querySelector("button:not(:disabled)") ||
+    nextRow?.querySelector(`[data-course-action="${action}"]:not(:disabled)`) || courseLayoutFilters.querySelector(".on"))?.focus();
 };
 /* ── данные программы: где лежат и перенос с прошлой версии ── */
 let dataNoticeShown = false;
