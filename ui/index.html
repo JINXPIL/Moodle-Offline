@@ -140,8 +140,18 @@ main{overflow:hidden;min-height:0}
 .cover .ini{position:absolute;inset:0;display:grid;place-items:center;font:700 30px var(--font-display);color:rgba(255,255,255,.92);letter-spacing:1px}
 .check{cursor:pointer;z-index:2;position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:7px;background:rgba(255,255,255,.9);border:1.5px solid rgba(0,0,0,.2);display:grid;place-items:center;color:transparent;transition:.12s}
 .card.sel .check{background:var(--accent);border-color:var(--accent);color:#fff}
-.course-more{position:absolute;z-index:2;top:6px;right:6px;width:44px;height:44px;border:1px solid #fff4;border-radius:10px;background:#15171de8;color:#fff;font-size:23px;line-height:1;cursor:pointer}
-.course-more:hover,.course-more:focus-visible{background:var(--accent)}
+.tag{align-self:flex-start;font-size:11px;padding:3px 8px;border-radius:999px;background:var(--line);color:var(--text)}
+.card-tools{position:absolute;z-index:2;top:6px;right:6px;display:flex;gap:4px}
+.card-tools button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #fff4;border-radius:10px;background:#15171de8;color:#fff;line-height:1}
+.course-more{font-size:23px;cursor:pointer}
+.course-grip{cursor:grab;touch-action:none;font-size:22px}
+.card-tools button:hover,.card-tools button:focus-visible{background:var(--accent)}
+#grid .card.drag-source{opacity:.55;transform:none}
+#grid .card.drag-target{outline:2px solid var(--accent);outline-offset:1px;transform:none}
+#grid .card.drag-target::after{content:"";position:absolute;z-index:3;inset:0 auto 0 0;width:4px;background:var(--accent);pointer-events:none}
+#grid .card.drag-after::after{left:auto;right:0}
+#grid .card.drag-vertical::after{inset:0 0 auto;width:auto;height:4px}
+#grid .card.drag-vertical.drag-after::after{top:auto;bottom:0}
 #courseCardDialog{width:min(380px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
 #courseCardDialog::backdrop{background:#0008}
 #courseCardActions{display:grid;gap:6px;margin-top:12px}
@@ -480,16 +490,11 @@ body[data-v-courses-style=list] #grid .cover{height:auto;min-height:calc(76px*va
 body[data-v-courses-style=list] #grid .cover .ini{font-size:22px}
 body[data-v-courses-style=list] #grid .cbody{min-width:0;padding:calc(9px*var(--vd-courses,1)) 12px}
 body[data-v-courses-style=list] #grid .check{position:static;flex:none;align-self:center;margin:0 2px 0 12px}
-body[data-v-courses-style=list] #grid .tag{position:static;flex:none;align-self:flex-start;margin:10px 10px 0 0}
+body[data-v-courses-style=list] #grid .card-tools{position:static;align-self:flex-start;flex:none;margin:6px}
 body[data-v-courses-cover=off] #grid .cover{display:none}
-/* без картинки галочка стоит в углу, а название занимает всю ширину карточки: рядом с галочкой — только категория (раньше весь текст сдвигался на 46 px вправо, и на телефоне для названия оставалось ~110 px) */
+/* Без обложки верхний ряд отведён для галочки и действий с карточкой. */
 body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .check{top:calc(12px*var(--vd-courses,1))}
-body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .cat{margin-left:32px;min-height:24px;box-sizing:border-box;padding-top:5px}
-/* у карточки с плашкой («прошлый», «скрыт») верхний ряд — галочка слева и плашка справа, категория и название под ним на всю ширину; так же, когда категория скрыта */
-body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .card.tagged .tag{top:calc(14px*var(--vd-courses,1))}
-body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .card.tagged .cbody,
-body[data-v-courses-cover=off][data-v-courses-style=cards][data-v-courses-cat="0"] #grid .cbody{padding-top:calc(12px*var(--vd-courses,1) + 30px)}
-body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .card.tagged .cat{margin-left:0;min-height:0;padding-top:0}
+body[data-v-courses-cover=off][data-v-courses-style=cards] #grid .cbody{padding-top:56px}
 body[data-v-courses-cat="0"] #grid .cat{display:none}
 body[data-v-courses-prog="0"] #grid .prog{display:none}
 body[data-v-courses-grade="0"] #grid .gr{display:none}
@@ -2538,6 +2543,7 @@ $("#accountsList").onclick = e => {
 /* ── курсы ── */
 const COURSE_LAYOUT_KEY = "mo_course_layout";
 let courseLayout = {hidden: [], pinned: [], order: []};
+let courseDrag = null;
 try {
   const saved = JSON.parse(localStorage.getItem(COURSE_LAYOUT_KEY) || "{}");
   for (const key of Object.keys(courseLayout)) {
@@ -2575,16 +2581,19 @@ function sortCourses(a){
 function cardHtml(c){
   const img = c.image ? (c.image.startsWith("data:") ? c.image : c.image + "&t=" + encodeURIComponent(T)) : "";
   const tag = personallyHidden(c) ? "скрыт у меня" : c.hidden ? "скрыт в Moodle" : isPinned(c) ? "закреплён" : c.past ? "прошлый" : c.future ? "будущий" : "";
-  return `<div class="card ${selected.has(c.id) ? "sel" : ""}${tag ? " tagged" : ""}" data-id="${c.id}">
-    <button class="course-more" type="button" aria-label="Действия с курсом «${esc(c.fullname)}»" aria-haspopup="dialog">⋯</button>
+  return `<div class="card ${selected.has(c.id) ? "sel" : ""}" data-id="${c.id}">
     <span class="check"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>
     <div class="cover" style="${coverStyle(c)}">${img ? `<img src="${esc(img)}" loading="lazy" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : `<div class="ini">${esc(initials(c))}</div>`}</div>
     <div class="cbody"><div class="cat">${esc(c.category || " ")}</div><div class="ctitle" title="${esc(c.fullname)}">${esc(c.fullname)}</div>
+      ${tag ? `<span class="tag">${tag}</span>` : ""}
       ${c.progress != null ? `<div class="prog" title="Выполнено в Moodle: ${Math.round(c.progress)}%"><i style="width:${Math.round(c.progress)}%"></i></div>` : `<div style="margin-top:auto"></div>`}
       <div class="cfoot"><span>${c.downloaded ? `<span class="cdl">Скачано ${c.downloaded}</span><span class="cdt"> · ${esc(c.updated.split(" ")[0])}</span>` : "Ещё не скачан"}${c.grade ? ` <span class="gr" title="Оценка в Moodle на момент последней загрузки">оценка ${esc(c.grade)}</span>` : ""}</span>
-      ${c.dir ? `<button class="mini" data-open="${esc(c.dir)}" title="Открыть папку курса">Папка</button>` : ""}${personallyHidden(c) ? '<button class="mini" data-course-restore>Вернуть</button>' : ""}</div></div>${tag ? `<span class="tag">${tag}</span>` : ""}</div>`;
+      ${c.dir ? `<button class="mini" data-open="${esc(c.dir)}" title="Открыть папку курса">Папка</button>` : ""}${personallyHidden(c) ? '<button class="mini" data-course-restore>Вернуть</button>' : ""}</div></div>
+    <div class="card-tools"><button class="course-grip" type="button" title="Перетащить курс или переместить стрелками" aria-label="Переместить курс «${esc(c.fullname)}»" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">⠿</button>
+    <button class="course-more" type="button" aria-label="Действия с курсом «${esc(c.fullname)}»" aria-haspopup="dialog">⋯</button></div></div>`;
 }
 function renderGrid(){
+  finishCourseDrag();
   const list = sortCourses(courses.filter(visible));
   let html;
   if (!list.length) html = `<div class="empty">${courses.length ? "Ничего не найдено — попробуйте другой фильтр." : "Курсы загружаются…"}</div>`;
@@ -2600,6 +2609,7 @@ $("#grid").addEventListener("click", e => {
   if (open) { e.stopPropagation(); api("/api/open", {path: open.dataset.open}); return; }
   const card = e.target.closest(".card"); if (!card) return;
   const id = +card.dataset.id;
+  if (e.target.closest(".course-grip")) return;
   if (e.target.closest(".course-more")) { showCourseCardActions(id); return; }
   if (e.target.closest("[data-course-restore]")) { toggleCourseLayout("hidden", id); return; }
   if (e.target.closest(".check")) {          // галочка — выбрать для загрузки
@@ -2719,12 +2729,113 @@ function moveCourseLayout(id, action, list){
     const ids = sortCourses(courses).map(c => c.id);
     const a = ids.indexOf(id), b = ids.indexOf(neighbor.id);
     [ids[a], ids[b]] = [ids[b], ids[a]];
+    saveCourseOrder(ids);
+}
+function saveCourseOrder(ids){
     const known = new Set(ids);
     courseLayout.order = [...ids, ...courseLayout.order.filter(id => !known.has(id))];
     saveCourseLayout();
     vSet("courses", "sort", "manual");
     if (courseLayoutDialog.open) renderCourseLayout();
 }
+function dropCourse(id, target, after){
+  if (id === target || courseLayout.pinned.includes(id) !== courseLayout.pinned.includes(target)) return;
+  const ids = sortCourses(courses).map(c => c.id);
+  const from = ids.indexOf(id), to = ids.indexOf(target);
+  if (from < 0 || to < 0) return;
+  const next = to + Number(after) - Number(from < to);
+  if (from === next) return;
+  ids.splice(from, 1);
+  ids.splice(next, 0, id);
+  saveCourseOrder(ids);
+  focusCourseGrip(id);
+}
+function focusCourseGrip(id){
+  $(`#grid .card[data-id="${id}"] .course-grip`)?.focus();
+}
+function finishCourseDrag(){
+  const drag = courseDrag;
+  if (!drag) return;
+  courseDrag = null;
+  cancelAnimationFrame(drag.frame);
+  drag.card.classList.remove("drag-source");
+  drag.target?.classList.remove("drag-target", "drag-after", "drag-vertical");
+  if (drag.grip.hasPointerCapture(drag.pointer)) drag.grip.releasePointerCapture(drag.pointer);
+}
+function updateCourseDropTarget(drag){
+  const hit = document.elementFromPoint(drag.x, drag.y)?.closest("#grid .card");
+  const target = hit && hit !== drag.card &&
+    (courseLayout.pinned.includes(+hit.dataset.id) === courseLayout.pinned.includes(+drag.card.dataset.id)) ? hit : null;
+  if (target !== drag.target) drag.target?.classList.remove("drag-target", "drag-after", "drag-vertical");
+  drag.target = target;
+  if (!target) return;
+  const box = target.getBoundingClientRect();
+  drag.after = drag.vertical ? drag.y >= box.top + box.height / 2 : drag.x >= box.left + box.width / 2;
+  target.classList.add("drag-target");
+  target.classList.toggle("drag-after", drag.after);
+  target.classList.toggle("drag-vertical", drag.vertical);
+}
+function scrollCourseDrag(){
+  const drag = courseDrag;
+  if (!drag?.active) return;
+  const bounds = drag.scroller === document.scrollingElement ? {top: 0, bottom: innerHeight} : drag.scroller.getBoundingClientRect();
+  if (drag.y < bounds.top + 52) drag.scroller.scrollTop -= 12;
+  else if (drag.y > bounds.bottom - 72) drag.scroller.scrollTop += 12;
+  updateCourseDropTarget(drag);
+  drag.frame = requestAnimationFrame(scrollCourseDrag);
+}
+const courseGrid = $("#grid");
+courseGrid.addEventListener("pointerdown", e => {
+  const grip = e.target.closest(".course-grip");
+  if (!grip || e.button !== 0 || !e.isPrimary || courseDrag) return;
+  const card = grip.closest(".card");
+  const content = courseGrid.closest(".content");
+  const scroller = getComputedStyle(content).overflowY === "visible" ? document.scrollingElement : content;
+  courseDrag = {grip, card, scroller, pointer: e.pointerId, startX: e.clientX, startY: e.clientY,
+    vertical: !getComputedStyle(courseGrid).gridTemplateColumns.includes(" ")};
+  grip.setPointerCapture(e.pointerId);
+});
+courseGrid.addEventListener("pointermove", e => {
+  const drag = courseDrag;
+  if (!drag || drag.pointer !== e.pointerId) return;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (!drag.active) {
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
+    drag.active = true;
+    drag.card.classList.add("drag-source");
+    scrollCourseDrag();
+    return;
+  }
+  updateCourseDropTarget(drag);
+});
+courseGrid.addEventListener("pointerup", e => {
+  const drag = courseDrag;
+  if (!drag || drag.pointer !== e.pointerId) return;
+  if (drag.active) {
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    updateCourseDropTarget(drag);
+  }
+  finishCourseDrag();
+  if (drag.target) dropCourse(+drag.card.dataset.id, +drag.target.dataset.id, drag.after);
+});
+for (const event of ["pointercancel", "lostpointercapture"]) {
+  courseGrid.addEventListener(event, e => {
+    if (courseDrag?.pointer === e.pointerId) finishCourseDrag();
+  });
+}
+courseGrid.addEventListener("keydown", e => {
+  const grip = e.target.closest(".course-grip");
+  if (!grip) return;
+  if (e.key === "Escape" && courseDrag) return finishCourseDrag();
+  const action = {ArrowUp: "up", ArrowLeft: "up", ArrowDown: "down", ArrowRight: "down"}[e.key];
+  if (!action) return;
+  e.preventDefault();
+  const id = +grip.closest(".card").dataset.id;
+  moveCourseLayout(id, action, sortCourses(courses.filter(visible)));
+  focusCourseGrip(id);
+});
 courseLayoutList.onclick = e => {
   const button = e.target.closest("[data-course-action]");
   if (!button) return;
