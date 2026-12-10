@@ -657,6 +657,7 @@ class Section:
     items: list = field(default_factory=list)
     page_url: str | None = None
     restriction: str = ""      # ограничение доступа к разделу (например, «Вы принадлежите к группе …»)
+    summary: str = ""
 
 
 @dataclass
@@ -1901,6 +1902,8 @@ class MoodleClient:
                     by_num[sec.number] = sec
                 elif not ex.items and sec.items:
                     ex.items = sec.items
+                if ex is not None and not ex.summary:
+                    ex.summary = sec.summary
         sections.sort(key=lambda s: s.number)
         if not any(s.items for s in sections):
             g = generic_scan(soup, r.url)
@@ -2300,6 +2303,9 @@ def parse_sections(soup, page_url: str, cid: int) -> list[Section]:
         if not name:
             name = "Общее" if num == 0 else f"Раздел {num}"
         sec = Section(num, name)
+        summary = el.select_one(".section-summary, .summarytext, .summary .no-overflow")
+        if summary is not None:
+            sec.summary = clean_text(summary.get_text(" "))
         sec_av = el.select_one(".section_availability")
         if sec_av is not None:
             sec.restriction = restriction_text(sec_av)
@@ -2358,7 +2364,7 @@ def parse_activity(a_el, page_url, hint):
         if len(text) >= LABEL_MIN_TEXT:
             items.insert(0, Item(key=f"cm-{cmid}" if cmid else "txt-" + hashlib.sha1(text.encode()).hexdigest()[:12],
                                  modtype="text", name=heading or short(text, 60), cmid=cmid,
-                                 label_html=str(content), hint=classify(heading) or hint))
+                                 description=text, label_html=str(content), hint=classify(heading) or hint))
         # Заголовок-пояснение задаёт тип для следующих элементов («Лабораторные работы» → ЛЗ)
         return items, classify(heading), bool(heading)
 

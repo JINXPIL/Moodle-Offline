@@ -326,6 +326,8 @@ class App:
         self._data_dir, self._default_out = data_dir, default_out
         self.accounts, self.account_id = accounts, account_id
         self.auth_lock = threading.Lock()
+        self.structure_lock = threading.Lock()
+        self.structure_next = 0.0
         self.requests_in_flight = 0
         self.server_port = None
         self.lock = threading.RLock()
@@ -550,6 +552,11 @@ class App:
                     self.auto_tick()
                 except Exception as e:      # таймер не должен ронять светофор
                     self.rep.log(f"Автообновление: сбой таймера ({mo.describe_error(e)})", "warn")
+                if (self.client and self.login_state == "ok" and self.job_state == "idle"
+                        and not self.armed and self.net["status"] != "down"
+                        and now2 >= self.structure_next and not self.structure_lock.locked()):
+                    self.structure_next = now2 + 300
+                    threading.Thread(target=self.refresh_course_structures, daemon=True).start()
                 if time.monotonic() - self.cal_checked > CAL_WATCH_EVERY:     # напоминания о сроках: без сети, из сохранённого
                     self.cal_checked = time.monotonic()
                     threading.Thread(target=self.cal_watch_tick, daemon=True).start()
@@ -1008,7 +1015,7 @@ class App:
                 ok = True
             if not ok:
                 if from_offline:   # сайт ожил, но сохранённый вход устарел — остаёмся офлайн, просим войти
-                    self.offline.update(reason="сохранённый вход устарел — нажмите «Войти»", need_login=True)
+                    self.course_login_required()
                 else:
                     self.login_state = "idle"
                     if self.OFFLINE_FILE.exists():
@@ -1023,7 +1030,9 @@ class App:
                 mo.notify(mo.APP_NAME, "Moodle снова доступен — вошёл, список курсов обновлён.")
         except Exception as e:
             net = isinstance(e, (mo.NetworkDown, mo.RetriesExhausted)) or "нет связи" in str(e) or "timed out" in str(e)
-            if net or from_offline:
+            if from_offline and isinstance(e, (mo.LoginError, mo.SessionExpired)):
+                self.course_login_required()
+            elif net or from_offline:
                 if self.login_state != "offline":
                     self.go_offline("Moodle недоступен" if net else f"вход не удался: {mo.describe_error(e)}")
             else:
@@ -1128,6 +1137,7 @@ class App:
         if remember or self.accounts:
             self.save_offline_cache()
         self.rep.log(f"Вход выполнен. Курсов: {len(self.courses)}.")
+        self.structure_next = 0.0
 
     # ── офлайн-режим: Moodle не работает, а программа — да ──
     @property
@@ -1196,6 +1206,19 @@ class App:
         finally:
             self.auth_lock.release()
 
+    def course_login_required(self):
+        with self.lock:
+            courses, user = self.courses, self.user_name
+            self.client = None
+            self.login_state = "idle"
+            self.go_offline("сессия Moodle истекла — нажмите «Войти»")
+            if courses:
+                self.courses, self.user_name = courses, user
+            self.offline["need_login"] = True
+            self.armed = None
+            self.download_queue.clear()
+            self.completed_course_ids.clear()
+
     # ── курсы ──
     def adopt_courses(self, force=False) -> list:
         """Курсы, которые лежат в папке сохранения, но не записаны в состояние (после «Переноса данных» или копирования папки),
@@ -1257,6 +1280,63 @@ class App:
         return data, ctype
 
     # ── просмотр курса «как на сайте» ──
+    @staticmethod
+    def merge_course_structure(saved, fresh):
+        """Добавить обновлённое оглавление, сохранив ссылки на уже скачанное."""
+        old_sections = {section["number"]: section for section in saved["sections"]}
+        old_items = {item["key"]: item for section in saved["sections"] for item in section["items"]}
+        seen = set()
+        sections = []
+        for section in fresh["sections"]:
+            items = []
+            for item in section["items"]:
+                key = item["key"]
+                seen.add(key)
+                items.append({**old_items.get(key, {}), **item,
+                              "structure_only": key not in old_items,
+                              "files": old_items.get(key, {}).get("files", [])})
+            sections.append({**section, "items": items})
+        # Moodle может скрыть раздел или снять материал с сайта. Копии остаются в оглавлении.
+        by_number = {section["number"]: section for section in sections}
+        for number, old in old_sections.items():
+            remaining = [item for item in old["items"] if item["key"] not in seen and item.get("files")]
+            if remaining:
+                section = by_number.get(number)
+                if section is None:
+                    sections.append({**old, "items": remaining})
+                else:
+                    section["items"].extend(remaining)
+        return {**saved, "sections": sections, "structure_updated": fresh["updated"]}
+
+    def refresh_course_structures(self):
+        """Фоновое оглавление всех курсов. Сессия отдельная, вложения не загружаются."""
+        if not self.structure_lock.acquire(blocking=False):
+            return
+        try:
+            source = self.client
+            if not source or self.login_state != "ok":
+                return
+            client = self.new_client(source.base)
+            client.no_wait = True
+            client.rep = mo.Reporter()
+            with client.s, client._probe_s:
+                client.import_cookies(source.export_cookies())
+                for course in list(self.courses):
+                    if (self.shutdown.is_set() or self.client is not source or self.job_state != "idle"
+                            or self.armed or self.login_state != "ok"):
+                        break
+                    cache = self.data_dir / "structure" / f"{course.id}.json"
+                    try:
+                        if cache.is_file() and time.time() - cache.stat().st_mtime < 86400:
+                            continue
+                        self.fetch_course_structure(client, mo.Course(**course.to_dict()), cache)
+                    except (mo.SessionExpired, mo.NetworkDown, mo.RetriesExhausted, mo.Stopped):
+                        break
+                    except (mo.MoodleError, OSError, ValueError):
+                        continue
+        finally:
+            self.structure_lock.release()
+
     def course_structure(self, cid: int, live=False):
         if not live:
             self.adopt_courses()
@@ -1267,11 +1347,33 @@ class App:
                 sc = json.load(f).get("courses", {}).get(str(cid)) or {}
         except (OSError, ValueError):
             pass
-        if sc.get("dir") and not live:
+        cache = self.data_dir / "structure" / f"{cid}.json"
+        if live:
+            if not self.client:
+                return {"error": "Для обновления оглавления войдите в Moodle."}
+            if self.job_state != "idle":
+                return {"error": "Обновление оглавления доступно после завершения загрузки."}
+            known = next((c for c in self.courses if c.id == cid), None)
+            course = mo.Course(**known.to_dict()) if known else mo.Course(id=cid)
             try:
-                with mo.fopen(out / sc["dir"] / ".course.json", "r", encoding="utf-8") as f:
+                with self.reader_lock, self._no_wait():
+                    fresh = self.fetch_course_structure(self.client, course, cache)
+            except Exception as e:
+                return {"error": mo.describe_error(e)}
+        else:
+            fresh = None
+        if sc.get("dir"):
+            try:
+                index = out / sc["dir"] / ".course.json"
+                with mo.fopen(index, "r", encoding="utf-8") as f:
                     d = json.load(f)
                 d["downloaded"] = True
+                try:
+                    if fresh is not None or cache.stat().st_mtime > index.stat().st_mtime:
+                        d = self.merge_course_structure(d, fresh if fresh is not None else
+                                                        json.loads(cache.read_text(encoding="utf-8")))
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
                 try:
                     res = reserve.versions(out / sc["dir"])
                     if res:
@@ -1281,11 +1383,15 @@ class App:
                 return d
             except (OSError, ValueError):
                 pass
-        cache = self.data_dir / "structure" / f"{cid}.json"
-        if cache.exists() and not live:
-            d = json.loads(cache.read_text(encoding="utf-8"))
-            d["downloaded"] = False
-            return d
+        if fresh is not None:
+            return fresh
+        if cache.exists():
+            try:
+                d = json.loads(cache.read_text(encoding="utf-8"))
+                d["downloaded"] = False
+                return d
+            except (OSError, ValueError):
+                pass
         if not self.client:
             return {"error": "Moodle сейчас недоступен — этот курс ещё не открывался и не скачивался. "
                              "Как только сайт оживёт, программа войдёт сама." if self.login_state == "offline"
@@ -1295,19 +1401,22 @@ class App:
         known = next((c for c in self.courses if c.id == cid), None)
         course = mo.Course(**known.to_dict()) if known else mo.Course(id=cid)
         try:
-            self.client.parse_course(course)
+            with self.reader_lock, self._no_wait():
+                return self.fetch_course_structure(self.client, course, cache)
         except Exception as e:
             return {"error": mo.describe_error(e)}
+
+    def fetch_course_structure(self, client, course, cache):
+        client.parse_course(course)
         mo.classify_course(course)
         d = {"id": course.id, "fullname": course.fullname, "url": course.url, "category": course.category, "dir": "",
              "updated": datetime.now().strftime("%d.%m.%Y %H:%M"), "sections": [
-                 {"number": s.number, "name": s.name, "restriction": s.restriction, "items": [
+                 {"number": s.number, "name": s.name, "restriction": s.restriction, "summary": s.summary, "items": [
                      {"key": it.key, "name": it.name, "modtype": it.modtype, "kind": it.kind, "url": it.url,
                       "description": it.description, "context": it.context, "online_only": it.online_only, "files": [],
-                      "done": it.done, "restriction": it.restriction}
+                      "done": it.done, "restriction": it.restriction, "external": it.external}
                      for it in s.items]} for s in course.sections]}
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        mo.write_text_atomic(cache, json.dumps(d, ensure_ascii=False))
         d["downloaded"] = False
         return d
 
@@ -2253,6 +2362,8 @@ class App:
                 return {"ok": False, "error": "неверный список курсов"}
             if not ids:
                 return {"ok": False, "error": "не выбрано ни одного курса"}
+            if not self.client and self.offline.get("need_login"):
+                return {"ok": False, "error": "Войдите в Moodle, чтобы скачивать материалы.", "need_login": True}
             queue = self.download_queue_info()
             if not queue["can_queue"]:
                 return self.start_job({**params, "course_ids": ids})
@@ -2286,12 +2397,13 @@ class App:
                     params = {**params, "course_ids": [int(cid) for cid in ids]}
                 except (TypeError, ValueError, OverflowError):
                     return {"ok": False, "error": "неверный список курсов"}
-            if moodle_job and self.login_state == "offline" and not self.client:
-                if self.net["status"] == "down" or self.vault.load_secret():
+            if moodle_job and not self.client:
+                if self.offline.get("need_login") or not self.vault.load_secret():
+                    return {"ok": False, "error": "Войдите в Moodle, чтобы скачивать материалы.", "need_login": True}
+                if self.net["status"] == "down":
                     self.armed = params
                     self.rep.log("Moodle недоступен — загрузка начнётся сама, как только сайт оживёт и я войду.")
                     return {"ok": True, "armed": True}
-                return {"ok": False, "error": "войдите в Moodle, чтобы скачивать материалы", "need_login": True}
             if params.get("wait_for_server") and self.net["status"] == "down":
                 self.armed = params
                 self.rep.log("Сервер недоступен. Загрузка начнётся сама, как только Moodle оживёт.")
@@ -2334,6 +2446,8 @@ class App:
             if not self.client:
                 self.try_saved_login()
             if not self.client:
+                if self.login_state == "offline" and not self.offline.get("need_login"):
+                    raise mo.NetworkDown("Moodle недоступен")
                 raise mo.LoginError("нужно войти в Moodle")
             client = self.client
             client.control = self.control
@@ -2359,6 +2473,8 @@ class App:
             if auto and not params.get("zip", True):
                 opts.skip_zip = True
             res = mo.run_job(client, selected, opts, self.rep, self.control)
+            if res.aborted == "session":
+                self.course_login_required()
             took = mo.fmt_dur(time.monotonic() - t0)
             head = {"network": "Прервано: нет связи", "session": "Прервано: сессия истекла",
                     "stopped": "Остановлено"}.get(res.aborted, "Готово")
@@ -2377,6 +2493,13 @@ class App:
                 mo.notify(mo.APP_NAME, text, ok=res.aborted is None)
             if not managed and res.aborted != "stopped" and search.normalize(st.get("search"))["auto"]:
                 self.search_start()   # индекс поиска обновляется в фоне; загрузку это не задерживает
+        except (mo.LoginError, mo.SessionExpired):
+            self.course_login_required()
+            msg = "Сессия Moodle истекла. Войдите снова и повторите загрузку."
+            self.last_result = {"ok": False, "text": msg, "aborted": "session"}
+            self.rep.log(msg, "warn")
+            if auto and not managed:
+                watch.record_result(self.data_dir, False, msg, time.time())
         except Exception as e:
             msg = mo.describe_error(e)
             self.last_result = {"ok": False, "text": f"Ошибка: {msg}", "aborted": "error"}
@@ -2434,6 +2557,8 @@ class App:
             result = self.last_result or {}
             if result.get("aborted") == "stopped" or (self.control and self.control.stopped):
                 title = "Загрузка остановлена"
+            elif result.get("aborted") == "session":
+                title = "Требуется вход в Moodle"
             elif result.get("partial") or result.get("failures"):
                 title = "Загрузка завершена с ошибками"
             elif result.get("ok"):
@@ -3542,6 +3667,8 @@ def open_path(p: Path, reveal=False):
                 raise OSError("не удалось открыть приложение «Файлы». Папка: " + str(folder))
             return
         if not android.open_file(p):
+            if android.is_apk():
+                raise OSError("Не удалось открыть файл в другом приложении Android. Проверьте, есть ли приложение для этого формата.")
             raise OSError("не удалось открыть файл приложением телефона (нужен пакет termux-tools); откройте его в приложении «Файлы»")
         return
     if os.name == "nt":
@@ -4303,7 +4430,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/search/settings":
             return self._send(200, self.app.search_settings_save(b))
         if p == "/api/start":
-            if b.get("course_ids") is not None:
+            if b.get("course_ids") is not None and b.get("remember_selection", True):
                 self.app.settings["course_ids"] = b["course_ids"]
                 self.app.save_settings()
             if self.app.geo.get("warning") and not b.get("ignore_geo") and not self.app.settings.get("no_geo_check"):
