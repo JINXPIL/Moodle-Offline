@@ -140,7 +140,12 @@ main{overflow:hidden;min-height:0}
 .cover .ini{position:absolute;inset:0;display:grid;place-items:center;font:700 30px var(--font-display);color:rgba(255,255,255,.92);letter-spacing:1px}
 .check{cursor:pointer;z-index:2;position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:7px;background:rgba(255,255,255,.9);border:1.5px solid rgba(0,0,0,.2);display:grid;place-items:center;color:transparent;transition:.12s}
 .card.sel .check{background:var(--accent);border-color:var(--accent);color:#fff}
-.tag{position:absolute;top:10px;right:10px;font-size:11px;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff}
+.course-more{position:absolute;z-index:2;top:6px;right:6px;width:44px;height:44px;border:1px solid #fff4;border-radius:10px;background:#15171de8;color:#fff;font-size:23px;line-height:1;cursor:pointer}
+.course-more:hover,.course-more:focus-visible{background:var(--accent)}
+#courseCardDialog{width:min(380px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
+#courseCardDialog::backdrop{background:#0008}
+#courseCardActions{display:grid;gap:6px;margin-top:12px}
+#courseCardActions button{min-height:44px;text-align:left;white-space:normal}
 .cbody{padding:12px 14px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
 .cat{font-size:11.5px;color:var(--faint)}
 .ctitle{font-weight:600;line-height:1.3}
@@ -496,7 +501,8 @@ body[data-v-courses-dir="0"] #grid .cfoot .mini{display:none}
 #courseView .msec h3{padding:calc(12px*var(--vd-course,1)) 16px;cursor:pointer;display:flex;align-items:center;gap:8px}
 #courseView .msec h3::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .15s;flex:none}
 #courseView .msec.shut h3{border-bottom:0}#courseView .msec.shut h3::after{transform:rotate(-45deg)}
-#courseView .msec.shut>.mi,#courseView .msec.shut>.restr{display:none}
+#courseView .msec.shut>.mi,#courseView .msec.shut>.restr,#courseView .msec.shut>.section-summary{display:none}
+#courseView .section-summary{padding:8px 16px}
 #courseView .mfiles{gap:calc(4px*var(--vd-course,1))}
 body[data-v-course-icons=plain] #courseView .micon{background:none!important;color:var(--ic,var(--muted))}
 body[data-v-course-icons=off] #courseView .micon{display:none}
@@ -1785,6 +1791,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     <button class="btn primary" id="cvCollectionApply" disabled>Создать подборку</button>
   </div>
 </dialog>
+<dialog id="courseCardDialog" aria-labelledby="courseCardTitle">
+  <div class="account-head"><h2 id="courseCardTitle"></h2><button class="btn" id="courseCardClose">Закрыть</button></div>
+  <div id="courseCardActions"></div>
+</dialog>
 <dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
   <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose">Готово</button></div>
   <div class="cl-controls">
@@ -2333,7 +2343,8 @@ const IS_APK = () => !!(S && S.android_info && S.android_info.kind === "apk");  
 async function androidOpen(b){
   const p = b.path || "", AI = (S && S.android_info) || {}, base = AI.out || "";
   const full = base ? base + (p ? "/" + p : "") : (p || "папка с материалами");
-  if (p && !b.reveal && !b.external && (/\.pdf$/i.test(p) || officeFormat(p))) { preview(p); return {ok: true}; }
+  if (b.external && p && !b.reveal) return apiRaw("/api/open", b);
+  if (p && !b.reveal && (/\.pdf$/i.test(p) || officeFormat(p))) { preview(p); return {ok: true}; }
   if (p && !b.reveal && /\.[A-Za-z0-9]{1,6}$/.test(p)) { window.open(fileUrl(p), "_blank"); return {ok: true}; }
   if (IS_APK()) {          // папку открывает приложение «Файлы»: сервер → мост → Android (как проводник на компьютере)
     try {
@@ -2565,6 +2576,7 @@ function cardHtml(c){
   const img = c.image ? (c.image.startsWith("data:") ? c.image : c.image + "&t=" + encodeURIComponent(T)) : "";
   const tag = personallyHidden(c) ? "скрыт у меня" : c.hidden ? "скрыт в Moodle" : isPinned(c) ? "закреплён" : c.past ? "прошлый" : c.future ? "будущий" : "";
   return `<div class="card ${selected.has(c.id) ? "sel" : ""}${tag ? " tagged" : ""}" data-id="${c.id}">
+    <button class="course-more" type="button" aria-label="Действия с курсом «${esc(c.fullname)}»" aria-haspopup="dialog">⋯</button>
     <span class="check"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>
     <div class="cover" style="${coverStyle(c)}">${img ? `<img src="${esc(img)}" loading="lazy" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.remove()">` : `<div class="ini">${esc(initials(c))}</div>`}</div>
     <div class="cbody"><div class="cat">${esc(c.category || " ")}</div><div class="ctitle" title="${esc(c.fullname)}">${esc(c.fullname)}</div>
@@ -2588,6 +2600,7 @@ $("#grid").addEventListener("click", e => {
   if (open) { e.stopPropagation(); api("/api/open", {path: open.dataset.open}); return; }
   const card = e.target.closest(".card"); if (!card) return;
   const id = +card.dataset.id;
+  if (e.target.closest(".course-more")) { showCourseCardActions(id); return; }
   if (e.target.closest("[data-course-restore]")) { toggleCourseLayout("hidden", id); return; }
   if (e.target.closest(".check")) {          // галочка — выбрать для загрузки
     selected.has(id) ? selected.delete(id) : selected.add(id);
@@ -2626,6 +2639,37 @@ function updateSelInfo(){
 async function loadCourses(){ courses = await api("/api/courses"); renderGrid(); if (courseLayoutDialog.open) renderCourseLayout(); if (S?.job) renderDownloadQueue(S.job); }
 
 const courseLayoutDialog = $("#courseLayoutDialog");
+const courseCardDialog = $("#courseCardDialog");
+let actionCourseId = null;
+function showCourseCardActions(id){
+  const c = courses.find(course => course.id === id);
+  if (!c) return;
+  actionCourseId = id;
+  $("#courseCardTitle").textContent = c.fullname;
+  const list = sortCourses(courses.filter(visible));
+  const index = list.findIndex(course => course.id === id);
+  const movable = neighbor => neighbor && isPinned(c) === isPinned(neighbor);
+  $("#courseCardActions").innerHTML = `
+    <button class="btn" data-card-action="pinned">${isPinned(c) ? "Открепить" : "Закрепить"}</button>
+    <button class="btn" data-card-action="hidden">${personallyHidden(c) ? "Вернуть в список" : "Скрыть у меня"}</button>
+    <button class="btn" data-card-action="up" ${movable(list[index - 1]) ? "" : "disabled"}>Переместить выше</button>
+    <button class="btn" data-card-action="down" ${movable(list[index + 1]) ? "" : "disabled"}>Переместить ниже</button>
+    <button class="btn" data-card-action="structure">Обновить оглавление</button>
+    <button class="btn" data-card-action="download">${c.downloaded ? "Обновить материалы" : "Скачать материалы"}</button>`;
+  courseCardDialog.showModal();
+}
+$("#courseCardClose").onclick = () => courseCardDialog.close();
+$("#courseCardActions").onclick = e => {
+  const action = e.target.closest("[data-card-action]")?.dataset.cardAction;
+  if (!action) return;
+  const id = actionCourseId;
+  courseCardDialog.close();
+  if (action === "hidden" || action === "pinned") toggleCourseLayout(action, id);
+  else if (action === "structure") openCourse(id, true);
+  else if (action === "download") start(false, false, [id]);
+  else moveCourseLayout(id, action, sortCourses(courses.filter(visible)));
+  if (action !== "structure") $("#grid .card[data-id='" + id + "'] .course-more")?.focus();
+};
 const courseLayoutList = $("#courseLayoutList");
 function saveCourseLayout(){
   try { localStorage.setItem(COURSE_LAYOUT_KEY, JSON.stringify(courseLayout)); } catch (e) {}
@@ -2667,15 +2711,9 @@ $("#courseLayoutReset").onclick = () => {
   renderGrid();
   renderCourseLayout();
 };
-courseLayoutList.onclick = e => {
-  const button = e.target.closest("[data-course-action]");
-  if (!button) return;
-  const action = button.dataset.courseAction;
-  const id = Number(button.closest("[data-course-layout-id]").dataset.courseLayoutId);
-  if (action === "hidden" || action === "pinned") toggleCourseLayout(action, id);
-  else {
-    const list = layoutCourses();
+function moveCourseLayout(id, action, list){
     const from = list.findIndex(c => c.id === id);
+    if (from < 0) return;
     const neighbor = list[from + (action === "up" ? -1 : 1)];
     if (!neighbor || isPinned(list[from]) !== isPinned(neighbor)) return;
     const ids = sortCourses(courses).map(c => c.id);
@@ -2685,8 +2723,15 @@ courseLayoutList.onclick = e => {
     courseLayout.order = [...ids, ...courseLayout.order.filter(id => !known.has(id))];
     saveCourseLayout();
     vSet("courses", "sort", "manual");
-    renderCourseLayout();
-  }
+    if (courseLayoutDialog.open) renderCourseLayout();
+}
+courseLayoutList.onclick = e => {
+  const button = e.target.closest("[data-course-action]");
+  if (!button) return;
+  const action = button.dataset.courseAction;
+  const id = Number(button.closest("[data-course-layout-id]").dataset.courseLayoutId);
+  if (action === "hidden" || action === "pinned") toggleCourseLayout(action, id);
+  else moveCourseLayout(id, action, layoutCourses());
   const row = courseLayoutList.querySelector(`[data-course-layout-id="${id}"]`);
   (row?.querySelector(`[data-course-action="${action}"]:not(:disabled)`) || row?.querySelector("button:not(:disabled)"))?.focus();
 };
@@ -2966,10 +3011,17 @@ $("#rSave").onclick = async () => {
 /* ── запуск ── */
 let bgHinted = false;   // подсказку «окно можно закрыть» показываем один раз за запуск
 async function start(sync, ignoreGeo=false, ids=null){
-  const body = {sync, course_ids: ids || [...selected], wait_for_server: $('[data-s="wait_for_server"]').checked, ignore_geo: ignoreGeo};
-  const r = await api("/api/start", body);
+  const body = {sync, course_ids: ids || [...selected], remember_selection: ids === null,
+    wait_for_server: $('[data-s="wait_for_server"]').checked, ignore_geo: ignoreGeo};
+  const r = await api("/api/start", body).catch(() => ({ok: false}));
   if (r.geo) { if (confirm(r.geo + "\n\nВсё равно начать?")) return start(sync, true, ids); return; }
-  if (!r.ok) { if (r.need_login) api("/api/relogin", {}); return toast(r.error || "Не удалось начать", "bad"); }
+  if (!r.ok) {
+    toast(r.error || "Не удалось начать загрузку", "bad");
+    if (r.need_login) {
+      try { await api("/api/relogin", {}); await pollNow(); } catch (e) {}
+    }
+    return;
+  }
   if (r.queued) {
     if (!NARROW.matches) $('.dock .tab[data-tab="files"]').click();
     toast(r.added ? `В очередь добавлено курсов: ${r.added}.` : "Выбранные курсы уже запланированы.", "ok");
@@ -3417,7 +3469,9 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-prev],[data-ext],[data-rev],[data-url]"); if (!b) return;
   if (b.dataset.url) return openUrl(b.dataset.url);   // в обычном браузере, где вы уже вошли на сайт
   if (b.dataset.prev) return preview(b.dataset.prev);
-  api("/api/open", {path: b.dataset.ext || b.dataset.rev, reveal: !!b.dataset.rev}).then(r => { if (!r.ok) toast(r.error, "bad"); });
+  api("/api/open", {path: b.dataset.ext || b.dataset.rev, reveal: !!b.dataset.rev, external: !!b.dataset.ext})
+    .then(r => { if (!r.ok) toast(r.error, "bad"); })
+    .catch(() => toast("Не удалось открыть файл", "bad"));
 });
 let mPath = "";
 let pdfPage = 1, pdfTotal = 0, pdfRequest = null, pdfImageUrl = "";
@@ -3809,6 +3863,7 @@ document.addEventListener("fullscreenchange", updatePreviewFullscreen);
 $("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
+  if (courseCardDialog.open) { courseCardDialog.close(); return true; }
   if (cvCollectionDialog.open) { if (!cvCollectionBusy) cvCollectionDialog.close(); return true; }
   if (courseLayoutDialog.open) { courseLayoutDialog.close(); return true; }
   if (accountsDialog.open) { accountsDialog.close(); return true; }
@@ -5412,7 +5467,8 @@ function renderCourse(){
   const img = c.image ? (c.image.startsWith("data:") ? c.image : c.image + "&t=" + encodeURIComponent(T)) : "";
   let html = `<button class="btn ghost" id="cvBack" style="margin-bottom:10px">← Все курсы</button><div class="cv-head"><div class="cv-cover" style="${coverStyle(c)}">${img ? `<img src="${esc(img)}" alt="" onerror="this.remove()">` : ""}</div>
     <div class="cv-info"><div style="min-width:260px;flex:1"><div class="cat">${esc(c.category || "")}</div><h2>${esc(d.fullname || c.fullname)}</h2>
-      <div class="mmeta">${d.error ? "" : d.downloaded ? `Сохранено на этом устройстве · обновлено ${esc(d.updated)}` : "Ещё не скачан — показана структура с сайта, файлы откроются после загрузки"}</div>
+      <div class="mmeta">${d.error ? "" : d.downloaded ? `Материалы сохранены · ${esc(d.updated)}` : "Оглавление сохранено · материалы ещё не скачаны"}</div>
+      ${!d.error && (d.structure_updated || !d.downloaded && d.updated) ? `<div class="mmeta">Оглавление обновлено ${esc(d.structure_updated || d.updated)}</div>` : ""}
       ${c.grade ? `<div class="mmeta" style="margin-top:4px">Оценка на сайте: <b>${esc(c.grade)}</b> (на момент последней загрузки)</div>` : ""}${doneSummary(d)}${c.progress != null ? `<div class="prog" style="margin-top:8px;max-width:340px"><i style="width:${Math.round(c.progress)}%"></i></div>` : ""}</div>
     <div class="cv-acts"><button class="btn primary" id="cvDl">${d.downloaded ? "Обновить курс" : "Скачать курс"}</button>
       ${(d.url || c.url) ? `<button class="btn" id="cvSite">Открыть на сайте</button><button class="btn" id="cvGrades" title="Оценки по заданиям и тестам этого курса — страница сайта в читалке">Оценки курса</button>` : ""}<button class="btn" id="cvAi" title="Задать вопрос нейросети по материалам этого курса">Спросить ИИ</button><button class="btn" id="cvNotes" title="Ваши заметки к этому курсу">Заметки${(CV.notes || []).length ? " (" + CV.notes.length + ")" : ""}</button>${d.dir ? `<button class="btn" id="cvDir">Папка курса</button><button class="btn" id="cvCollection" title="Собрать копии файлов по типам и подписать разделы Moodle">Собрать по типам</button><button class="btn" id="cvCollectionEdit">Редактировать подборку</button>` : ""}
@@ -5421,16 +5477,17 @@ function renderCourse(){
   html += `<div class="toolbar"><div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="cvQ" placeholder="Поиск в курсе" value="${esc(cvQ)}"></div>
     <div class="chips">${["", "ЛК", "ПЗ", "ЛЗ", "ДР"].map(k => `<button class="chip ${cvK === k ? "on" : ""}" data-k="${k}">${k || "Все"}</button>`).join("")}</div></div>`;
   const okItem = it => (!cvK || KC[it.kind] === cvK) && (!cvQ || (it.name + " " + (it.description || "") + " " + (it.files || []).map(f => f.title).join(" ")).toLowerCase().includes(cvQ));
-  const secs = d.sections.map(s => ({...s, items: s.items.filter(okItem)})).filter(s => s.items.length);
+  const secs = d.sections.map(s => ({...s, items: s.items.filter(okItem)})).filter(s => (!cvK && !cvQ) || s.items.length);
   html += `<div class="cv-body"><nav class="toc">${secs.map(s => `<a href="#" data-sec="${s.number}">${esc(s.name)}</a>`).join("")}</nav><div>`;
   for (const s of secs) {
     html += `<section class="msec${cvShut(s.number) ? " shut" : ""}" id="msec-${s.number}" data-n="${esc(String(s.number))}"><h3 title="Свернуть или развернуть раздел">${esc(s.name)}</h3>${s.restriction ? `<div class="restr" style="padding:0 16px 6px">Ограничение на сайте: ${esc(s.restriction)}</div>` : ""}`;
+    if (s.summary) html += `<div class="mdesc section-summary">${esc(s.summary)}</div>`;
     for (const it of s.items) {
       const files = (it.files || []).map(f => { const p = (d.dir ? d.dir + "/" : "") + f.path, e = extOf(p);
         return `<div class="mf"><span class="fn" title="${esc(f.title)}">${esc(f.title)}</span><span class="mmeta">${hsize(f.size)}</span>${PREVIEW.has(e) ? `<button data-prev="${esc(p)}">Просмотр</button>` : ""}<button data-ext="${esc(p)}">Открыть</button><button data-rev="${esc(p)}">В папке</button>${aiOn() && aiReadable(p) ? `<button data-ai="${esc(p)}" title="Пересказать или составить вопросы по этому файлу">ИИ</button>` : ""}</div>` + reserveHtml(d, f); }).join("");
       const site = (it.url ? `<button data-rd="${esc(it.url)}" data-rdn="${esc(it.name)}" class="rdb">Открыть здесь</button>` : "") + (it.url ? `<button class="bsite" data-url="${esc(it.url)}">На сайте</button>` : "");
       const extl = it.external ? `<button data-url="${esc(it.external)}">Ссылка</button>` : "";
-      const note = it.online_only ? `<div class="mmeta">только онлайн${it.url ? "" : " · недоступно"}</div>` : it.error ? `<div class="mmeta" style="color:var(--bad)">${esc(it.error)}</div>` : (!d.downloaded ? `<div class="mmeta">не скачано</div>` : "");
+      const note = it.online_only ? `<div class="mmeta">только онлайн${it.url ? "" : " · недоступно"}</div>` : it.error ? `<div class="mmeta" style="color:var(--bad)">${esc(it.error)}</div>` : (!d.downloaded || it.structure_only ? `<div class="mmeta">не скачано</div>` : "");
       html += `<div class="mi ${it.online_only && !it.url ? "dim" : ""}">${icon(it.modtype)}<div style="min-width:0"><div class="mname"><span class="kb ${KC[it.kind] || "ДР"}">${KC[it.kind] || "ДР"}</span>${esc(it.name)}</div>
         <div class="mmeta"><span class="mtype">${esc(MODT[it.modtype] || it.modtype)}${it.context && it.context !== it.name ? " · из блока «" + esc(it.context) + "»" : ""}</span>${it.done && DONE_UI[it.done] ? `<span class="dnw"><span class="dn ${DONE_UI[it.done][1]}">${DONE_UI[it.done][0]}</span></span>` : ""}</div>
         ${it.restriction ? `<div class="restr">Ограничение на сайте: ${esc(it.restriction)}</div>` : ""}${attHtml(it.attendance)}${it.description ? `<div class="mdesc">${esc(it.description)}</div>` : ""}${files ? `<div class="mfiles">${files}</div>` : ""}${note}${(CV.notes || []).some(n => n.item === it.key) ? `<div class="mnotes">${cvNoteChips(it)}</div>` : ""}</div><div class="side-b" style="display:flex;gap:4px">${extl}${site}<button data-nta="${esc(it.key)}" data-ntn="${esc(it.name)}" title="Добавить заметку к этому элементу">Заметка</button></div></div>`;
