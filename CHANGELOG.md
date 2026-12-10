@@ -20,7 +20,7 @@
 
 | Версия | Дата | Что изменилось | Пакеты с SHA-256 |
 | --- | --- | --- | --- |
-| [v1.39.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.6) | 2026-12-10 | Перетаскивание карточек курсов | 0/8 · отсутствуют: Windows, Linux x86-64, macOS Apple Silicon, macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.39.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.6) | 2026-12-10 | Перетаскивание карточек курсов | 3/8 · отсутствуют: macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
 | [v1.39.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.5) | 2026-12-10 | Сократить русский и английский README до быстрого старта Добавить скриншоты и улучшить описание Moodle Offline в README Добавить полный обзор возможностей в оба README Сделать оба README понятнее д… | 7/8 · отсутствуют: macOS Apple Silicon |
 | [v1.39.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.4) | 2026-12-08 | Объявлять передачу данных Android и показывать причину простоя | 7/8 · отсутствуют: macOS Apple Silicon |
 | [v1.39.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.3) | 2026-12-08 | Фоновые загрузки Android и прогресс в шторке | 8/8 |
