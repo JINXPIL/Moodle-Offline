@@ -32,22 +32,23 @@ for cls in ("ctitle", "cat"):
 check("3. слово не вылезает за край карточки: overflow-wrap:anywhere у названия и категории", ".ctitle{overflow-wrap:anywhere;hyphens:auto}" in css and ".cat{overflow-wrap:anywhere}" in css)
 check("4. в карточках курсов нет скрытой обрезки через line-clamp вообще", "line-clamp" not in " ".join(body for sel, body in rules if "#grid" in sel or ".card" in sel or ".ctitle" in sel or ".cat" in sel))
 
-# 5. без картинки: название на всю ширину, галочка — рядом с категорией, а не сдвиг всего текста
+# Без обложки галочка и действия занимают верхний ряд, текст остаётся на всю ширину.
 OFF = r"body\[data-v-courses-cover=off\]\[data-v-courses-style=cards\]"
 off_rules = [(sel, body) for sel, body in rules if re.search(OFF, sel)]
 check("5. скрытая картинка больше не сдвигает весь текст вправо (нет padding-left:46px)", not any(re.search(r"padding-left\s*:\s*46px", body) for _, body in rules))
-cat_off = [body for sel, body in off_rules if sel.endswith("#grid .cat")]
-check("6. без картинки категория стоит справа от галочки (отступ 32px, высота строки 24px)", cat_off and "margin-left:32px" in cat_off[0] and "min-height:24px" in cat_off[0], str(cat_off))
-chk_off = [body for sel, body in off_rules if sel.endswith("#grid .check")]
-check("7. без картинки галочка выровнена по строке категории при любой плотности (top считается от --vd-courses)", chk_off and "--vd-courses" in chk_off[0], str(chk_off))
-nocat = [body for sel, body in off_rules if 'data-v-courses-cat="0"' in sel and sel.endswith("#grid .cbody")]
-check("8. категория скрыта и картинки нет — название начинается под галочкой (padding-top +30px), а не под ней", nocat and "padding-top" in nocat[0] and "30px" in nocat[0], str(nocat))
-tg_body = [body for sel, body in off_rules if ".card.tagged .cbody" in sel]
-tg_tag = [body for sel, body in off_rules if sel.endswith(".card.tagged .tag")]
-tg_cat = [body for sel, body in off_rules if sel.endswith(".card.tagged .cat")]
-check("9. карточка с плашкой («прошлый», «скрыт»): верхний ряд — галочка и плашка, категория и название под ним на всю ширину",
-      tg_body and "30px" in tg_body[0] and tg_tag and tg_cat and "margin-left:0" in tg_cat[0], str((tg_body, tg_tag, tg_cat)))
-check("10. карточка с плашкой получает класс tagged", '${tag ? " tagged" : ""}' in script)
+content_off = [body for sel, body in off_rules if sel.endswith("#grid .cbody")]
+top_padding = re.search(r"padding-top:\s*(\d+)px", content_off[0]) if content_off else None
+tools = next((body for sel, body in rules if sel == ".card-tools"), "")
+buttons = next((body for sel, body in rules if sel == ".card-tools button"), "")
+tools_top = re.search(r"(?<!-)top:\s*(\d+)px", tools)
+button_height = re.search(r"height:\s*(\d+)px", buttons)
+check("6. без обложки текст начинается ниже ряда кнопок",
+      top_padding and tools_top and button_height and int(top_padding[1]) >= int(tools_top[1]) + int(button_height[1]),
+      str((content_off, tools, buttons)))
+card = script.split("function cardHtml(c){", 1)[1].split("function renderGrid(){", 1)[0]
+check("7. плашка статуса выведена рядом с текстом карточки", bool(re.search(r'class="cbody"[\s\S]+class="ctitle"[\s\S]+class="tag"[\s\S]+class="card-tools"', card)))
+check("8. перетаскивание и меню вынесены в отдельный ряд кнопок",
+      bool(re.search(r'class="card-tools"[\s\S]+class="course-grip"[\s\S]+class="course-more"', card)))
 check("11. полное название по-прежнему в подсказке карточки (title)", 'class="ctitle" title="${esc(c.fullname)}"' in script)
 hide = [body for sel, body in rules if sel.strip() == 'body[data-v-courses-cat="0"] #grid .cat']
 check("13. «Не показывать категорию» работает: правило скрытия есть", hide and "display:none" in hide[0], str(hide))
