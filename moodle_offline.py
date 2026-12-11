@@ -946,7 +946,7 @@ else:
 
 
 class Vault:
-    """settings.json — обычные настройки; session.bin — cookies (+ пароль в Windows), зашифровано DPAPI."""
+    """Настройки и сохранённый вход. Пароль хранится только в защищённом формате."""
 
     def __init__(self, data_dir: Path | None = None):
         self.dir = data_dir = Path(data_dir or DATA_DIR)
@@ -955,7 +955,7 @@ class Vault:
 
     @property
     def can_encrypt(self) -> bool:
-        return _dpapi is not None
+        return android.is_apk() or _dpapi is not None
 
     @property
     def settings_backup(self) -> Path:
@@ -999,6 +999,8 @@ class Vault:
         except OSError:
             return {}
         try:
+            if raw.startswith(b"ANDR1") and android.is_apk():
+                return json.loads(android.session_crypt(raw[5:], protect=False).decode("utf-8"))
             if raw.startswith(b"DPAPI1") and _dpapi:
                 return json.loads(_dpapi(raw[6:], protect=False).decode("utf-8"))
             if raw.startswith(b"PLAIN1"):
@@ -1010,7 +1012,9 @@ class Vault:
     def _write_secret(self, path: Path, d: dict, plain_drop=()):
         fmkdir(self.dir)
         d = dict(d)
-        if _dpapi:
+        if path == self.secret_path and android.is_apk():
+            raw = b"ANDR1" + android.session_crypt(json.dumps(d, ensure_ascii=False).encode("utf-8"), protect=True)
+        elif _dpapi:
             raw = b"DPAPI1" + _dpapi(json.dumps(d, ensure_ascii=False).encode("utf-8"), protect=True)
         else:
             for k in plain_drop:   # без DPAPI пароль на диск не пишем
@@ -1028,7 +1032,8 @@ class Vault:
         freplace(tmp, path)
 
     def load_secret(self) -> dict:
-        return self._read_secret(self.secret_path)
+        secret = self._read_secret(self.secret_path)
+        return secret if isinstance(secret, dict) else {}
 
     def save_secret(self, d: dict):
         self._write_secret(self.secret_path, d, plain_drop=("password",))

@@ -994,6 +994,8 @@ class App:
             self.auth_lock.release()
 
     def _try_saved_login(self, from_offline):
+        if self.settings.get("remember") is False:
+            return
         secret = self.vault.load_secret()
         if not secret:
             return
@@ -1024,13 +1026,17 @@ class App:
                 return
             if secret.get("username") and secret.get("password"):
                 client.creds = (secret["username"], secret["password"])
+            try:
+                self.save_client_login(client, secret.get("username", ""))
+            except OSError:
+                self.rep.log("Вход выполнен, но сохранённую сессию обновить не удалось.", "warn")
             self._after_login(client, secret.get("username", ""), remember=True)
             client.no_wait = False
             if from_offline:
                 mo.notify(mo.APP_NAME, "Moodle снова доступен — вошёл, список курсов обновлён.")
         except Exception as e:
             net = isinstance(e, (mo.NetworkDown, mo.RetriesExhausted)) or "нет связи" in str(e) or "timed out" in str(e)
-            if from_offline and isinstance(e, (mo.LoginError, mo.SessionExpired)):
+            if isinstance(e, (mo.LoginError, mo.SessionExpired)):
                 self.course_login_required()
             elif net or from_offline:
                 if self.login_state != "offline":
@@ -1087,13 +1093,16 @@ class App:
             self.settings["username"] = username
             self.settings["remember"] = bool(remember)
             self.save_settings()
+            warning = ""
             if remember:
-                self.vault.save_secret({"base_url": client.base, "username": username,
-                                        "password": password, "cookies": client.export_cookies()})
+                try:
+                    self.save_client_login(client, username, password if not cookie else None)
+                except OSError:
+                    warning = "Вход выполнен, но устройство не смогло сохранить данные входа."
             else:
                 self.vault.forget()
             self._after_login(client, username, remember, dashboard)
-            return {"ok": True}
+            return {"ok": True, **({"warning": warning} if warning else {})}
         except Exception as e:
             self.login_state = previous_state if previous_state in ("ok", "offline") else "error"
             self.login_error = mo.describe_error(e)
@@ -1105,14 +1114,22 @@ class App:
                         f"Диагностика без пароля сохранена в {self.data_dir / 'login_debug.txt'}")
             return {"ok": False, "error": self.login_error, "hint": hint}
 
+    def save_client_login(self, client, username, password=None):
+        secret = self.vault.load_secret()
+        creds = getattr(client, "creds", None)
+        if password is None and creds:
+            username, password = creds
+        if password is not None:
+            secret["password"] = password
+        self.vault.save_secret({**secret, "base_url": client.base, "username": username,
+                                "cookies": client.export_cookies()})
+
     def _after_login(self, client, username, remember, dashboard=None):
-        if remember:
-            def save_cookies():
-                with self.lock:
-                    if self.client is client and not self.shutdown.is_set() and self.settings.get("remember"):
-                        self.vault.save_secret(
-                            {**self.vault.load_secret(), "base_url": client.base, "cookies": client.export_cookies()})
-            client.on_cookies_changed = save_cookies
+        def save_cookies():
+            with self.lock:
+                if self.client is client and not self.shutdown.is_set() and self.settings.get("remember"):
+                    self.save_client_login(client, self.settings.get("username", ""))
+        client.on_cookies_changed = save_cookies
         self.client = client
         self.user_name = username
         try:
@@ -3796,7 +3813,7 @@ def start_account_workers(app, restart=False):
     threading.Thread(target=app.repair_schedule, daemon=True).start()
 
 
-def account_action(app, action, account):
+def account_action(app, action, account, enabled=None):
     global APP
     if action == "purge_preview":
         return inspect_account_deletion(app, account)
@@ -3804,11 +3821,13 @@ def account_action(app, action, account):
         if APP is not app or app.shutdown.is_set():
             return {"ok": False, "error": "Аккаунт уже изменился. Обновите окно."}
         registry = app.accounts
+        if registry is None:
+            return {"ok": False, "error": "Список аккаунтов недоступен."}
         if registry.purging is not None:
             return {"ok": False, "error": "Дождитесь удаления данных аккаунта."}
         ids = list(registry.data["ids"])
         active = app.account_id
-        if action not in ("add", "switch", "remove") or (action != "add" and account not in ids):
+        if action not in ("add", "switch", "remove", "remember", "forget_login") or (action != "add" and account not in ids):
             return {"ok": False, "error": "Аккаунт не найден."}
         if action == "switch" and active == account:
             return {"ok": True}
@@ -3816,6 +3835,25 @@ def account_action(app, action, account):
             return {"ok": False, "error": "Дождитесь окончания входа в Moodle."}
         try:
             with app.lock:
+                if action in ("remember", "forget_login"):
+                    if action == "remember" and not isinstance(enabled, bool):
+                        return {"ok": False, "error": "Укажите, нужно ли запоминать вход."}
+                    remember = action == "remember" and enabled
+                    vault = app.vault if account == active else mo.Vault(registry.directory(account))
+                    settings = app.settings if account == active else vault.load_settings()
+                    try:
+                        if not remember:
+                            if account == active:
+                                settings["remember"] = False
+                            vault.forget()
+                        elif account == active and app.client and app.login_state == "ok":
+                            app.save_client_login(app.client, settings.get("username", ""))
+                        updated = {**settings, "remember": remember}
+                        vault.save_settings(updated)
+                        settings.update(updated)
+                    except OSError:
+                        return {"ok": False, "error": "Не удалось изменить сохранённый вход на устройстве."}
+                    return {"ok": True}
                 if (app.job_state != "idle" or app.armed or app.requests_in_flight > 1
                         or app.upd_install["state"] in ("downloading", "ready", "applying") or app.closing):
                     return {"ok": False, "error": "Дождитесь завершения текущей задачи или остановите её."}
@@ -4331,7 +4369,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/accounts":
             if b.get("action") == "purge":
                 return self._send(200, purge_account(self.app, b.get("id"), b.get("confirmation")))
-            return self._send(200, account_action(self.app, b.get("action"), b.get("id")))
+            return self._send(200, account_action(self.app, b.get("action"), b.get("id"), b.get("enabled")))
         if p == "/api/calendar/page":
             return self._send(200, self.app.cal_page())
         if p == "/api/moodle/check":

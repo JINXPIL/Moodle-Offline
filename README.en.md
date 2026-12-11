@@ -19,7 +19,7 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 | Linux x86-64 | `MoodleOffline-linux-x86_64`. Make the file executable before running it. |
 | macOS | The ZIP for your processor, if available in the release. Extract it and open `MoodleOffline.app`. |
 
-1. Open the app and sign in to your Moodle account. The SevSU address (`https://do.sevsu.ru`) is already filled in.
+1. Open the app and sign in to your Moodle account. The SevSU address (`https://do.sevsu.ru`) is already filled in. Select **«Запомнить меня»** (Remember me) to restore your sign-in after closing the app.
 2. Under **«Курсы»** (Courses), select the courses you want and click **«Скачать выбранные»** (Download selected). You can choose a download folder in Settings.
 3. Once the download finishes, open the course in the app or click **«Папка курса»** (Course folder). Use **«Синхронизация»** (Sync) to fetch new files.
 
@@ -50,6 +50,7 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 
 ### Download and sync courses
 
+- **Course outlines without attachments.** After sign-in, the app saves sections, descriptions, and links for your courses in the background. You can refresh an outline from the course card's **⋯** menu. Attachments download separately.
 - **What it saves.** Files and folders, lecture slides, pages and books, assignment instructions and attachments, quiz descriptions and completed attempts, and IMS/SCORM materials. Access depends on your Moodle account permissions.
 - **How files are organised.** Keep the course sections or group materials by activity type. Configure file names and download rules, keep older copies of replaced files, and create course archives.
 - **How syncing works.** Sync checks the files on your device and downloads new or changed materials. Interrupted downloads can resume where the server supports it.
@@ -58,7 +59,9 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 
 ### Read, search, and organise materials
 
-- **Course viewer.** Browse course sections, assignments, and attachments from one window. Preview saved PDFs, supported Office documents, and web pages. Compatible lecture packages offer a table of contents and HTML or PDF export.
+- **Course viewer.** Browse course sections, assignments, and attachments from one window. Scroll continuously through saved PDFs and presentations or switch to one page or slide at a time. Supported Office documents and saved web pages also open in the built-in viewer, which has a full-screen mode.
+- **Files on Android.** **«Просмотр»** (Preview) uses the built-in viewer, and **«Открыть»** (Open) hands the file to an Android app that supports it. If the system file manager cannot open a folder, Moodle Offline lists its contents, highlights the selected file, and lets you copy the path.
+- **Lecture packages.** Compatible lecture packages offer a table of contents and HTML or PDF export.
 - **Offline search.** Search file names and text inside supported PDFs, Word documents, PowerPoint presentations, Excel spreadsheets, and saved pages. Filter by course or file type and jump to a matching passage, page, or slide where available.
 - **Material collections.** Group copies into lectures, practicals, labs, submitted work, web pages, or folders of your own. Preview files, drag them between folders, or choose a destination from the list. You can edit a saved collection and add new files later. The course folders keep their originals.
 
@@ -75,8 +78,9 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 ### Notes, settings, and device transfer
 
 - **Notes.** Keep a general notebook or add notes linked to a course. Attach photos, PDFs, or other files. Notes are stored in Markdown and included in search.
-- **Multiple Moodle accounts.** Add accounts and switch between profiles with separate settings and saved courses.
-- **Interface options.** Light and dark themes, per-view settings, and control over tab order and visibility. Reorder courses or hide them from the main list.
+- **Multiple Moodle accounts.** Profiles keep settings, courses, and saved sign-ins separate. In **«Аккаунты Moodle»** (Moodle accounts), choose whether to remember each sign-in, check what was saved, or clear the sign-in while keeping your downloads.
+- **Course organisation.** Pin, hide, or reorder courses from the **⋯** menu. Course management has separate lists for visible, pinned, and hidden courses. The hidden list identifies courses you hid and courses hidden in Moodle.
+- **Interface options.** Light and dark themes, per-view settings, and control over tab order and visibility. Phones also have three- and four-column layouts, a dedicated reorder mode, and a scrollbar for long lists.
 - **Transfer between devices.** Move materials and notes in a ZIP file or over a local network with a QR code. You can choose your download folder and check for app updates in Settings.
 - **Command-line tools.** Download and sync courses, update the search index, search files, save timetables, or monitor Moodle from a terminal.
 
@@ -111,6 +115,10 @@ Open the [latest Moodle Offline release](https://github.com/JINXPIL/Moodle-Offli
 ### What can I use when Moodle is down?
 
 After downloading a course, you can open saved lectures and course pages, search local files, and view a previously saved timetable. Sync and downloads of new materials require a connection to Moodle.
+
+### How do I restore my Android sign-in after closing the app?
+
+Sign in with your username and password and enable **«Запомнить меня»** (Remember me). The app protects the password with Android Keystore and can sign in again when Moodle ends the session. If you upgraded from a version that saved only the session, sign in with your password once more. Signing in with a cookie saves the current session. To remove saved sign-in data, open **«Аккаунты Moodle»** (Moodle accounts) and choose **«Очистить вход»** (Clear sign-in) next to the profile.
 
 ## Compatibility and data
 

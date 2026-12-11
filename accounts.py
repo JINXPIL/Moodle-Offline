@@ -46,10 +46,15 @@ class Accounts:
     def listing(self):
         rows = []
         for account in self.data["ids"]:
-            st = mo.Vault(self.directory(account)).load_settings()
+            vault = mo.Vault(self.directory(account))
+            st = vault.load_settings()
+            secret = vault.load_secret()
             rows.append({"id": account, "username": st.get("username", ""),
                          "name": st.get("account_name", ""),
-                         "url": st.get("base_url", mo.DEFAULT_URL)})
+                         "url": st.get("base_url", mo.DEFAULT_URL),
+                         "remember": st.get("remember", True),
+                         "has_saved_login": vault.secret_path.is_file(),
+                         "saved_login": "password" if secret.get("password") else "session" if secret.get("cookies") else ""})
         return {"active": self.data["active"], "accounts": rows}
 
     def save(self, active, ids, retired=None):

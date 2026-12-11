@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import _root
 
@@ -88,6 +88,51 @@ class AccountsTest(unittest.TestCase):
         error = app.login(gui.mo.DEFAULT_URL, "two", "unused", False)
         self.assertFalse(error["ok"])
         self.assertIn("другой аккаунт", error["error"])
+
+    def test_forget_login_only_clears_the_selected_account(self):
+        first = gui.APP
+        first.vault.save_secret({"username": "one", "cookies": [{"name": "first"}]})
+        second = self.action("add")
+        second.vault.save_secret({"username": "two", "cookies": [{"name": "second"}]})
+        material = second._out() / "course.txt"
+        material.parent.mkdir(parents=True)
+        material.write_text("offline")
+        first = self.action("switch", "default")
+        self.assertTrue(gui.account_action(first, "forget_login", second.account_id)["ok"])
+        self.assertEqual(first.vault.load_secret()["username"], "one")
+        self.assertEqual(second.vault.load_secret(), {})
+        self.assertFalse(second.vault.load_settings()["remember"])
+        self.assertTrue(material.is_file())
+        self.assertTrue(gui.account_action(first, "remember", second.account_id, True)["ok"])
+        self.assertTrue(second.vault.load_settings()["remember"])
+        self.assertEqual(second.vault.load_secret(), {})
+
+    def test_android_vault_restores_login_when_the_persisted_cookie_expired(self):
+        app = gui.APP
+        secret = {"username": "student", "password": "test-passphrase", "cookies": [{"name": "old"}]}
+        client = Mock(base=gui.mo.DEFAULT_URL, creds=None)
+        client.probe.return_value = ("ok", 0.1)
+        client.verify.return_value = False
+        client.export_cookies.return_value = [{"name": "renewed"}]
+
+        def fake_keystore(data, protect):
+            return bytes(byte ^ 0x55 for byte in data)
+
+        with patch.object(gui.mo.android, "is_apk", return_value=True), \
+                patch.object(gui.mo.android, "session_crypt", side_effect=fake_keystore):
+            app.vault.save_secret(secret)
+            raw = app.vault.secret_path.read_bytes()
+            self.assertTrue(raw.startswith(b"ANDR1"))
+            self.assertNotIn(b"test-passphrase", raw)
+            app = gui.make_account_app(self.registry, "default")
+            with patch.object(app, "new_client", return_value=client), patch.object(app, "_after_login"):
+                app.try_saved_login()
+            client.login.assert_called_once_with("student", "test-passphrase")
+            self.assertEqual(app.vault.load_secret()["cookies"], [{"name": "renewed"}])
+            with patch.object(gui.mo.android, "session_crypt", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    app.vault.save_secret(secret)
+            self.assertNotIn(b"test-passphrase", app.vault.secret_path.read_bytes())
 
     def test_purge_removes_only_inactive_profile_and_requires_confirmation(self):
         first = gui.APP
