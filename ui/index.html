@@ -80,6 +80,9 @@ svg{flex:none}
 #cvCollectionDialog{width:min(720px,calc(100% - 24px));max-height:88dvh;overflow:auto;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:14px}
 #courseLayoutDialog{box-sizing:border-box;width:min(820px,calc(100% - 24px));max-height:none;overflow:hidden;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:0}
 .cl-panel{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:min(720px,88dvh)}
+#courseLayoutDialog.layout-wide{width:100%;height:100dvh;max-width:none;margin:0;border:0;border-radius:0}
+.layout-wide .cl-panel{height:100%}
+.cl-head .account-head>div{display:flex;gap:6px;flex-shrink:0}
 .cl-head,.cl-foot{padding:14px 16px}
 .cl-head{border-bottom:1px solid var(--line)}
 #courseLayoutQuery{width:100%;margin-bottom:10px}
@@ -167,6 +170,14 @@ main{overflow:hidden;min-height:0}
 .card-tools button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #fff4;border-radius:10px;background:#15171de8;color:#fff;line-height:1}
 .course-more{font-size:23px;cursor:pointer}
 .course-grip{cursor:grab;touch-action:none;font-size:22px}
+#courseArrange{display:none}
+@media(max-width:700px),(pointer:coarse){
+  #courseArrange{display:inline-flex}
+  #grid:not(.arranging) .course-grip{display:none}
+  .card-tools{gap:0}
+  .card-tools button{width:38px;height:40px;background:radial-gradient(circle,#15171dee 47%,transparent 51%);border:0}
+  .card-tools button:focus-visible{outline:2px solid var(--accent)}
+}
 .card-tools button:hover,.card-tools button:focus-visible{background:var(--accent)}
 #grid .card.drag-source{opacity:.55;transform:none}
 #grid .card.drag-target{outline:2px solid var(--accent);outline-offset:1px;transform:none}
@@ -400,6 +411,7 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .rd h2,.rd h3,.rd h4{margin:1.1em 0 .4em;line-height:1.3}
 .rd img,.rd video{max-width:100%;height:auto;border-radius:8px}
 .rd table{display:block;overflow:auto;border-collapse:collapse;margin:10px 0;max-width:100%}
+.rd h1,.rd h2,.rd h3,.rd td,.rd th,.rd a{overflow-wrap:anywhere}
 .rd th,.rd td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
 .rd th{background:var(--bg2);font-weight:600}
 .rd a[data-rgo],.rd a[data-rfile],.rd a[data-rext]{color:var(--accent);cursor:pointer;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 40%,transparent)}
@@ -420,7 +432,8 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 .modal{position:fixed;inset:0;background:rgba(10,12,16,.45);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:50}
 .modal-box{width:min(1100px,94vw);height:min(860px,90vh);background:var(--surface-solid);border-radius:18px;border:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
 .modal.preview-full .modal-box,.modal:fullscreen .modal-box{width:100%;height:100%;max-width:none;border:0;border-radius:0}
-.modal-box header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+#modal:is(.preview-full,:fullscreen) :is(#mOpen,#mReveal){display:none}
+#modal:is(.preview-full,:fullscreen) .modal-box header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .modal-box header b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .modal-box iframe{flex:1;border:0;background:#fff}
 .lecture-viewport{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;background:#ced1d3}
@@ -429,6 +442,17 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 #mLectureZoom{min-width:45px;text-align:center;font-variant-numeric:tabular-nums}
 #mLectureTools .pdf-controls{justify-content:center;flex-wrap:wrap}
 .pdf-preview,.office-preview{flex:1;min-height:0;display:flex;flex-direction:column}
+#mSlideFeed{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:8px;background:var(--bg)}
+#mSlideFeed figure{margin:0 auto 12px;width:min(960px,100%);background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#mSlideFeed figcaption{padding:5px 10px;color:var(--muted);font-size:12px}
+#mSlideFeed iframe,#mSlideFeed .slide-load{display:block;width:100%;height:clamp(210px,60vw,590px)}
+#mSlideFeed .slide-load{padding:10px;border:0;border-radius:0}
+#localFolderDialog{width:min(540px,calc(100% - 20px));max-height:85dvh;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px}
+#localFolderDialog::backdrop{background:#0008}
+#localFolderPath{display:block;overflow-wrap:anywhere;user-select:text;margin:6px 0}
+#localFolderList{display:grid;gap:4px;margin-top:8px}
+#localFolderList .btn{min-height:42px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+#localFolderList [aria-current="true"]{border:1px solid var(--accent);color:var(--accent)}
 #mOfficeStatus{margin:1em;text-align:center}
 .pdf-tools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px;border-bottom:1px solid var(--line)}
 .pdf-tools .pdf-controls{display:flex;align-items:center;gap:8px}
@@ -440,6 +464,10 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
   #mPdfJump .txt,#mOfficeJump .txt{width:3.3em}
   #mPdfJump .btn,#mOfficeJump .btn{padding:0 8px}
   #mPdfPrev,#mPdfNext,#mOfficePrev,#mOfficeNext{padding:0 8px}
+}
+@media(max-width:700px){
+  #mPdfTools,#mOffice .pdf-tools{gap:5px;padding:6px}
+  #mPdfPrev,#mPdfNext,#mOfficePrev,#mOfficeNext{width:44px;min-height:44px;font-size:22px}
 }
 #mPdfZoomValue{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 .preview-layout{display:flex;flex:1;min-height:0}
@@ -1244,6 +1272,8 @@ body[data-v-calendar-past="0"] #calList .crow.past{display:none}
 .sq-ir .hint{margin:0;flex:1;min-width:0}
 #sqIdxB{display:none;flex:none;height:30px;min-height:0;font-size:12px;padding:0 11px}
 #sqIdxB.warn{color:var(--bad);border-color:currentColor}
+.sq-index-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sq-index-actions .btn{flex:1 1 auto}
 .sr .st{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
 .sr .st .nk{margin-right:0;flex:none;margin-top:2px}
 .sr .st:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
@@ -1505,6 +1535,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <button class="btn" id="syncBtn" title="Быстрая синхронизация: только новое в выбранных курсах">Синхронизация</button>
             </div>
             <button class="btn" id="courseLayoutOpen">Управлять курсами</button>
+            <button class="btn" id="courseArrange" type="button" aria-pressed="false">Порядок</button>
             <button class="icon-btn vwbtn" data-vw="courses" title="Настроить вид" aria-label="Настроить вид"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg></button><button class="icon-btn" id="refreshBtn" title="Обновить список курсов"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>
           </div>
           <div class="grid" id="grid"></div>
@@ -1712,7 +1743,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
             <div class="sqf">
               <div class="sq-types" id="sqTypes"></div>
               <select class="txt" id="sqCourse" aria-label="Курс"></select>
-              <select class="txt" id="sqOrder" aria-label="Порядок"><option value="rank">Самые подходящие</option><option value="new">Новые файлы</option></select>
+              <select class="txt" id="sqOrder" aria-label="Порядок результатов"><option value="rank">По совпадению</option><option value="new">Новые файлы</option></select>
               <button class="icon-btn vwbtn" data-vw="search" title="Настроить вид" aria-label="Настроить вид"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg></button>
             </div>
           </div>
@@ -1724,8 +1755,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
             <h3>Индекс поиска</h3>
             <div id="sqStatus"></div>
             <button class="btn primary big" id="sqUpdate" style="margin-top:12px">Обновить индекс</button>
-            <button class="btn big" id="sqRebuild" style="margin-top:8px">Пересобрать с нуля</button>
-            <button class="btn big" id="sqSettings" style="margin-top:8px">Настройки поиска</button>
+            <div class="sq-index-actions"><button class="btn" id="sqSettings">Настройки</button><button class="btn ghost" id="sqRebuild">Пересобрать с нуля</button></div>
             <p class="hint">Ищу по тексту внутри файлов (PDF, Word, PowerPoint, Excel, страницы курса, текст и код) и по названиям всех файлов. Работает без интернета и без входа в Moodle. Индекс лежит в вашей папке с материалами.</p>
           </div>
         </aside>
@@ -1825,7 +1855,9 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 <dialog id="courseLayoutDialog" aria-labelledby="courseLayoutTitle">
   <div class="cl-panel">
     <header class="cl-head">
-      <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><button class="btn" id="courseLayoutClose" autofocus>Готово</button></div>
+      <div class="account-head"><h2 id="courseLayoutTitle">Управление курсами</h2><div>
+        <button class="btn" id="courseLayoutWide" aria-label="На весь экран" title="На весь экран" aria-pressed="false">⛶</button>
+        <button class="btn" id="courseLayoutClose" autofocus>Готово</button></div></div>
       <input class="txt" id="courseLayoutQuery" type="search" aria-label="Найти курс в выбранном списке" placeholder="Найти курс">
       <div class="cl-filters" id="courseLayoutFilters" role="group" aria-label="Список курсов">
         <button class="chip on" data-course-filter="visible" aria-pressed="true" aria-controls="courseLayoutList">Видимые <span class="cl-count"></span></button>
@@ -1839,6 +1871,12 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
       <button class="btn ghost" id="courseLayoutReset">Сбросить настройки списка</button>
     </footer>
   </div>
+</dialog>
+<dialog id="localFolderDialog" aria-labelledby="localFolderTitle">
+  <div class="account-head"><h2 id="localFolderTitle">Папка на устройстве</h2><button class="btn" id="localFolderClose">Закрыть</button></div>
+  <code id="localFolderPath"></code>
+  <div class="cl-actions"><button class="btn" id="localFolderUp">На уровень выше</button><button class="btn" id="localFolderCopy">Копировать путь</button></div>
+  <p class="hint" id="localFolderHint" role="status"></p><div id="localFolderList"></div>
 </dialog>
 <dialog id="accountsDialog" aria-labelledby="accountsTitle">
   <div class="account-head"><h2 id="accountsTitle">Аккаунты Moodle</h2><button class="btn" id="accountsClose">Закрыть</button></div>
@@ -1991,9 +2029,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         <button class="btn" id="mOfficeNext" aria-label="Вперёд">›</button>
       </div>
       <button class="btn hidden" id="mOfficeThumbs" aria-expanded="false" aria-controls="mPagePanel">Миниатюры</button>
+      <button class="btn hidden" id="mSlideMode" aria-pressed="false">Лента слайдов</button>
     </div>
     <div class="preview-layout" id="mOfficeBody">
-      <div class="preview-document"><p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe></div>
+      <div class="preview-document"><p id="mOfficeStatus" role="status"></p><iframe id="mOfficeFrame" class="hidden" sandbox="" title="Содержимое документа"></iframe><div id="mSlideFeed" class="hidden" aria-label="Лента слайдов"></div></div>
     </div>
   </div>
 </div></div>
@@ -2380,19 +2419,57 @@ async function androidOpen(b){
   const p = b.path || "", AI = (S && S.android_info) || {}, base = AI.out || "";
   const full = base ? base + (p ? "/" + p : "") : (p || "папка с материалами");
   if (b.external && p && !b.reveal) return apiRaw("/api/open", b);
-  if (p && !b.reveal && (/\.pdf$/i.test(p) || officeFormat(p))) { preview(p); return {ok: true}; }
-  if (p && !b.reveal && /\.[A-Za-z0-9]{1,6}$/.test(p)) { window.open(fileUrl(p), "_blank"); return {ok: true}; }
+  if (p && !b.reveal && !b.folder && (/\.pdf$/i.test(p) || officeFormat(p))) { preview(p); return {ok: true}; }
+  if (p && !b.reveal && !b.folder && /\.[A-Za-z0-9]{1,6}$/.test(p)) { window.open(fileUrl(p), "_blank"); return {ok: true}; }
   if (IS_APK()) {          // папку открывает приложение «Файлы»: сервер → мост → Android (как проводник на компьютере)
     try {
       const r = await apiRaw("/api/open", b);
       if (r && r.ok) return r;
-      toast((r && r.error) || ("Не удалось открыть «Файлы». Папка: " + full), "bad");
-    } catch (e) { toast("Не удалось открыть «Файлы». Папка: " + full, "bad"); }
-    return {ok: true};     // сообщение уже показано — вызывающему коду второй раз ругаться не нужно
+    } catch (e) {}
   }
-  toast((b.reveal ? "Файл лежит здесь: " : "Папки открывает приложение «Файлы». Путь: ") + full);
+  showLocalFolder(p, full);
   return {ok: true};
 }
+const localFolderDialog = $("#localFolderDialog");
+let localFolderRequest = null;
+async function showLocalFolder(path, fallback = path){
+  localFolderRequest?.abort();
+  const request = localFolderRequest = new AbortController();
+  const list = $("#localFolderList"), location = $("#localFolderPath"), hint = $("#localFolderHint");
+  location.textContent = fallback;
+  hint.textContent = "Открываю папку…";
+  list.replaceChildren();
+  $("#localFolderUp").disabled = true;
+  if (!localFolderDialog.open) localFolderDialog.showModal();
+  const result = await apiRaw("/api/folder", {path}, request.signal).catch(() => null);
+  if (request.signal.aborted) return;
+  location.textContent = result?.location || fallback;
+  if (!result?.ok) { hint.textContent = result?.error || "Не удалось показать содержимое папки."; return; }
+  hint.textContent = result.entries.length ? "" : "Папка пуста.";
+  $("#localFolderUp").disabled = result.parent === null;
+  $("#localFolderUp").onclick = () => showLocalFolder(result.parent, result.location);
+  for (const entry of result.entries) {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.textContent = entry.dir ? "📁 " + entry.name : entry.name;
+    if (entry.name === result.selected) b.setAttribute("aria-current", "true");
+    b.onclick = async () => {
+      if (entry.dir) return showLocalFolder(entry.path, result.location);
+      if (canPreview(entry.path)) { localFolderDialog.close(); preview(entry.path); return; }
+      const opened = await apiRaw("/api/open", {path: entry.path, external: true}).catch(() => null);
+      hint.textContent = opened?.ok ? "" : opened?.error || "Не удалось открыть файл.";
+    };
+    list.append(b);
+  }
+  list.querySelector('[aria-current="true"]')?.scrollIntoView({block: "nearest"});
+}
+$("#localFolderClose").onclick = () => localFolderDialog.close();
+localFolderDialog.addEventListener("close", () => { if (!localFolderDialog.open) localFolderRequest?.abort(); });
+$("#localFolderCopy").onclick = async () => {
+  const path = $("#localFolderPath");
+  try { await navigator.clipboard.writeText(path.textContent); $("#localFolderHint").textContent = "Путь скопирован."; }
+  catch { getSelection().selectAllChildren(path); $("#localFolderHint").textContent = "Путь выделен для копирования."; }
+};
 async function api(path, body, signal) {
   if (ANDROID && path === "/api/open") return androidOpen(body || {});
   return apiRaw(path, body, signal);
@@ -2635,9 +2712,16 @@ function renderGrid(){
   $("#grid").innerHTML = html;
   updateSelInfo();
 }
+$("#courseArrange").onclick = e => {
+  const active = $("#grid").classList.toggle("arranging");
+  e.currentTarget.setAttribute("aria-pressed", String(active));
+  e.currentTarget.textContent = active ? "Готово" : "Порядок";
+  if (!active) finishCourseDrag();
+  else toast("Перетаскивайте карточки за ручку ⠿. Нажмите «Готово», когда закончите.");
+};
 $("#grid").addEventListener("click", e => {
   const open = e.target.closest("[data-open]");
-  if (open) { e.stopPropagation(); api("/api/open", {path: open.dataset.open}); return; }
+  if (open) { e.stopPropagation(); api("/api/open", {path: open.dataset.open, folder: true}); return; }
   const card = e.target.closest(".card"); if (!card) return;
   const id = +card.dataset.id;
   if (e.target.closest(".course-grip")) return;
@@ -2786,6 +2870,15 @@ function refreshCourseLayoutList(){
 }
 $("#courseLayoutOpen").onclick = () => { courseLayoutQuery.value = ""; refreshCourseLayoutList(); courseLayoutDialog.showModal(); };
 $("#courseLayoutClose").onclick = () => courseLayoutDialog.close();
+function setCourseLayoutWide(wide){
+  courseLayoutDialog.classList.toggle("layout-wide", wide);
+  const button = $("#courseLayoutWide"), label = wide ? "Свернуть окно" : "На весь экран";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(wide));
+}
+$("#courseLayoutWide").onclick = () => setCourseLayoutWide(!courseLayoutDialog.classList.contains("layout-wide"));
+courseLayoutDialog.addEventListener("close", () => setCourseLayoutWide(false));
 courseLayoutQuery.oninput = refreshCourseLayoutList;
 courseLayoutFilters.onclick = e => {
   const button = e.target.closest("[data-course-filter]");
@@ -3682,6 +3775,7 @@ let pdfPage = 1, pdfTotal = 0, pdfRequest = null, pdfImageUrl = "";
 const PDF_ZOOM_MIN = 50, PDF_ZOOM_MAX = 200, PDF_ZOOM_STEP = 25;
 let pdfZoom = 100;
 let officePage = 1, officeTotal = 0, officeRequest = null;
+let slideFeedRequest = null, slideFeedObserver = null, slideFeedPage = 1;
 // Страницы и SVG из курсов остаются в песочнице. PDF отображаем отдельно, без браузерного плагина.
 const SANDBOXED = /\.(html?|xhtml|shtml|svgz?|xml|xsl|mht(ml)?)$/i;
 function sizePdfImage(){
@@ -3902,7 +3996,85 @@ function clearOfficePage(){
   const frame = $("#mOfficeFrame");
   frame.classList.add("hidden"); frame.removeAttribute("srcdoc");
 }
+function stopSlideFeed(){
+  slideFeedRequest?.abort();
+  slideFeedRequest = null;
+  slideFeedObserver?.disconnect();
+  slideFeedObserver = null;
+  const feed = $("#mSlideFeed");
+  feed.onscroll = null;
+  feed.classList.add("hidden");
+  feed.replaceChildren();
+  $("#mSlideMode").setAttribute("aria-pressed", "false");
+  $("#mSlideMode").textContent = "Лента слайдов";
+}
+async function officeResponse(path, page, signal){
+  const query = new URLSearchParams({path, page});
+  const response = await fetch("/api/office/page?" + query, {headers: {"X-Token": T}, signal});
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response;
+}
+function openSlideFeed(firstHtml){
+  stopSlideFeed();
+  closePagePanel();
+  const request = slideFeedRequest = new AbortController();
+  const feed = $("#mSlideFeed"), path = mPath, first = officePage, total = officeTotal;
+  slideFeedPage = first;
+  $("#mOfficeFrame").classList.add("hidden");
+  $("#mOfficeNavigation").classList.add("hidden");
+  $("#mOfficeThumbs").classList.add("hidden");
+  $("#mSlideMode").setAttribute("aria-pressed", "true");
+  $("#mSlideMode").textContent = "По одному слайду";
+  feed.classList.remove("hidden");
+  async function fill(card){
+    const number = Number(card.dataset.slide), placeholder = card.lastElementChild;
+    try {
+      const html = number === first && firstHtml ? firstHtml : await (await officeResponse(path, number, request.signal)).text();
+      if (request.signal.aborted) return;
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "");
+      frame.setAttribute("scrolling", "no");
+      frame.style.pointerEvents = "none";
+      frame.title = "Слайд " + number;
+      frame.srcdoc = html;
+      placeholder.replaceWith(frame);
+    } catch (e) {
+      if (request.signal.aborted) return;
+      placeholder.textContent = "Не удалось открыть слайд. Повторить";
+      placeholder.disabled = false;
+    }
+  }
+  const fragment = document.createDocumentFragment(), figures = [];
+  for (let n = 1; n <= total; n++) {
+    const figure = document.createElement("figure");
+    figure.dataset.slide = n;
+    const caption = document.createElement("figcaption");
+    caption.textContent = `Слайд ${n} из ${total}`;
+    const button = document.createElement("button");
+    button.className = "btn slide-load";
+    button.textContent = "Открыть слайд";
+    button.onclick = () => { button.disabled = true; fill(figure); };
+    figure.append(caption, button);
+    fragment.append(figure);
+    figures.push(figure);
+  }
+  feed.append(fragment);
+  slideFeedObserver = new IntersectionObserver(records => {
+    for (const record of records) {
+      if (!record.isIntersecting || request.signal.aborted) continue;
+      slideFeedObserver.unobserve(record.target);
+      record.target.lastElementChild.click();
+    }
+  }, {root: feed, rootMargin: "200px"});
+  figures.forEach(card => slideFeedObserver.observe(card));
+  const stride = figures[1].offsetTop - figures[0].offsetTop;
+  feed.scrollTop = (first - 1) * stride;
+  feed.onscroll = () => {
+    slideFeedPage = Math.min(total, Math.floor(feed.scrollTop / Math.max(1, stride)) + 1);
+  };
+}
 async function loadOfficePage(number){
+  stopSlideFeed();
   clearOfficePage();
   const request = officeRequest = new AbortController();
   const path = mPath, frame = $("#mOfficeFrame"), status = $("#mOfficeStatus");
@@ -3910,9 +4082,7 @@ async function loadOfficePage(number){
   status.textContent = "Открываю документ…"; status.classList.remove("hidden");
   prev.disabled = next.disabled = true;
   try {
-    const query = new URLSearchParams({path, page: number});
-    const response = await fetch("/api/office/page?" + query, {headers: {"X-Token": T}, signal: request.signal});
-    if (!response.ok) throw new Error((await response.json()).error);
+    const response = await officeResponse(path, number, request.signal);
     const html = await response.text();
     if (request.signal.aborted) return;
     officePage = Number(response.headers.get("X-Preview-Page"));
@@ -3923,12 +4093,17 @@ async function loadOfficePage(number){
     showPreviewPosition("mOffice", officePage, officeTotal);
     updatePagePanel("office", officePage, officeTotal, OFFICE_FORMATS[officeFormat(path)]);
     $("#mOfficeNavigation").classList.toggle("hidden", officeTotal <= 1);
+    $("#mSlideMode").classList.toggle("hidden", officeTotal <= 1 || OFFICE_FORMATS[officeFormat(path)] !== "Слайд");
   } catch (e) {
     if (!request.signal.aborted) status.textContent = (e.message && e.message !== "Failed to fetch") ? e.message : "Не удалось открыть документ";
   } finally {
     if (!request.signal.aborted) { prev.disabled = officePage <= 1; next.disabled = officePage >= officeTotal; }
   }
 }
+$("#mSlideMode").onclick = () => {
+  if (slideFeedRequest) return loadOfficePage(slideFeedPage);
+  openSlideFeed($("#mOfficeFrame").srcdoc);
+};
 $("#mOfficePrev").onclick = () => loadOfficePage(officePage - 1);
 $("#mOfficeNext").onclick = () => loadOfficePage(officePage + 1);
 bindPreviewJump("mOffice", loadOfficePage, () => officeTotal);
@@ -4015,7 +4190,7 @@ async function preview(p, hash = ""){
   const id = ++lectureRevision;
   closePagePanel(); pagePanelState = null;
   $("#mPdfThumbs").classList.add("hidden"); $("#mOfficeThumbs").classList.add("hidden");
-  clearPdfPage(); clearOfficePage(); setLecture(null); mPath = p; $("#mTitle").textContent = p.split("/").pop();
+  clearPdfPage(); clearOfficePage(); stopSlideFeed(); setLecture(null); mPath = p; $("#mTitle").textContent = p.split("/").pop();
   const f = $("#mFrame"), pdf = /\.pdf$/i.test(p), office = Boolean(officeFormat(p));
   $("#mFrameView").classList.toggle("hidden", pdf || office); $("#mPdf").classList.toggle("hidden", !pdf);
   $("#mOffice").classList.toggle("hidden", !office);
@@ -4030,6 +4205,7 @@ async function preview(p, hash = ""){
     f.src = "about:blank"; officePage = 1; officeTotal = 0;
     $("#mOfficeLayout").textContent = "Предпросмотр документа";
     $("#mOfficeNavigation").classList.add("hidden");
+    $("#mSlideMode").classList.add("hidden");
     return loadOfficePage(Number(hash.match(/^#page=(\d+)/)?.[1]) || 1);
   }
   if (SANDBOXED.test(p)) f.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"); else f.removeAttribute("sandbox");
@@ -4039,13 +4215,16 @@ async function preview(p, hash = ""){
     if (id !== lectureRevision) return;
     if (info?.ok) setLecture(info);
   }
-  f.src = fileUrl(lecture?.path || p) + hash;
+  f.src = fileUrl(lecture?.path || p) + (!lecture && /\.html?$/i.test(p) ? "?preview=1" : "") + hash;
 }
 const previewModal = $("#modal");
 const previewIsFull = () => document.fullscreenElement === previewModal || previewModal.classList.contains("preview-full");
 function updatePreviewFullscreen(){
   const full = previewIsFull(), button = $("#mFullscreen");
-  button.textContent = full ? "Выйти из полного экрана" : "На весь экран";
+  const label = full ? "Выйти из полного экрана" : "На весь экран";
+  button.textContent = NARROW.matches ? (full ? "⤢" : "⛶") : label;
+  button.title = label;
+  button.setAttribute("aria-label", label);
   button.setAttribute("aria-pressed", String(full));
 }
 function leavePreviewFullscreen(){
@@ -4064,12 +4243,19 @@ $("#mFullscreen").onclick = async () => {
   updatePreviewFullscreen();
 };
 document.addEventListener("fullscreenchange", updatePreviewFullscreen);
-$("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
+NARROW.addEventListener("change", updatePreviewFullscreen);
+updatePreviewFullscreen();
+$("#mClose").onclick = () => { ++lectureRevision; leavePreviewFullscreen(); closePagePanel(); clearPdfPage(); clearOfficePage(); stopSlideFeed(); setLecture(null); previewModal.classList.add("hidden"); $("#mFrame").src = "about:blank"; };
 // Системная кнопка «Назад» на Android (MainActivity.onBackPressed): закрывает верхнее открытое окно, затем курс. true — что-то закрыто, false — закрывать нечего (тогда приложение сворачивается).
 window.moBack = () => {
+  if (localFolderDialog.open) { localFolderDialog.close(); return true; }
   if (courseCardDialog.open) { courseCardDialog.close(); return true; }
   if (cvCollectionDialog.open) { if (!cvCollectionBusy) cvCollectionDialog.close(); return true; }
-  if (courseLayoutDialog.open) { courseLayoutDialog.close(); return true; }
+  if (courseLayoutDialog.open) {
+    if (courseLayoutDialog.classList.contains("layout-wide")) setCourseLayoutWide(false);
+    else courseLayoutDialog.close();
+    return true;
+  }
   if (accountsDialog.open) { accountsDialog.close(); return true; }
   const open = [...document.querySelectorAll(".modal:not(.hidden)")].sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0)).pop();   // верхнее по z-index (окно файла, открытое из ответа нейросети, выше); при равенстве — позднее в разметке
   if (open === previewModal && previewIsFull()) { leavePreviewFullscreen(); return true; }
@@ -4234,7 +4420,7 @@ function renderMoodleStatus(n){
   if (checking) { dot.className = "dot"; netText("Проверяю доступность Moodle…", "Проверка…"); }
   else if (n.paused) { dot.className = "dot"; netText("Проверка Moodle на паузе — " + n.paused, "Пауза"); }
   else netText({ok:"Moodle доступен", slow:"Moodle отвечает медленно", down:"Moodle недоступен", unknown:"Проверяю сервер…"}[n.status] + (n.detail ? " · " + n.detail : ""),
-               {ok:"Онлайн", slow:"Медленно", down:"Недоступен", unknown:"Проверка…"}[n.status] || "Проверка…");
+               {ok:S?.login?.offline?.need_login ? "Нужен вход" : "Сайт доступен", slow:"Медленно", down:"Недоступен", unknown:"Проверка…"}[n.status] || "Проверка…");
   button.title = "Проверить доступность Moodle сейчас" + (n.checked ? " · Последняя проверка: " + n.checked : "") +
     (n.paused ? " · " + n.paused : " · интервал " + every);
 }
@@ -4247,10 +4433,10 @@ function renderNet(st){
   if (g.warning) html += `<div class="banner bad"><div class="bn-t"><b>Похоже, включён VPN</b><span class="bn-d">${esc(g.warning)}</span></div><span class="spacer"></span>
     <div class="bn-btns"><button class="btn" id="geoHide">Скрыть: у меня DIRECT для СевГУ</button><button class="btn ghost" id="geoRe">Проверить снова</button></div></div>`;
   const off = st.login.offline;
-  if (off) html += `<div class="banner"><div class="bn-t"><b>Офлайн-режим — ${esc(off.reason)}</b><span class="bn-d">Работаю с сохранённым: курсы${off.cached ? " (список от " + esc(off.cached) + ")" : ""}, скачанные файлы, расписание и элективы.
-    ${st.net.status === "down" ? "Как только Moodle оживёт, войду сам и обновлю данные." : "Moodle сейчас отвечает — можно войти."}${st.job.armed ? " Загрузка начнётся сама." : ""}</span></div><span class="spacer"></span>
+  if (off) html += `<div class="banner"><div class="bn-t"><b>${off.need_login ? "Сессия Moodle истекла" : "Офлайн-режим"}</b><span class="bn-d">Скачанные материалы, расписание и элективы доступны.
+    ${off.need_login ? "Войдите снова, чтобы открывать страницы Moodle и скачивать новые материалы." : esc(off.reason)}${st.job.armed ? " Загрузка ждёт Moodle." : ""}</span></div><span class="spacer"></span>
     <button class="btn bn-keep" id="reloginBtn">Войти</button></div>`;
-  if (st.job.result && st.job.result.aborted === "session" && st.job.state === "idle") html += `<div class="banner"><div class="bn-t"><b>Сессия Moodle истекла</b><span class="bn-d">Войдите снова — скачанное не потеряется, продолжу с того же места.</span></div></div>`;
+  if (!off && st.job.result?.aborted === "session" && st.job.state === "idle") html += `<div class="banner"><div class="bn-t"><b>Сессия Moodle истекла</b><span class="bn-d">Войдите снова, чтобы продолжить загрузку.</span></div></div>`;
   if (!$("#bannerWrap").dataset.bnInit) { $("#bannerWrap").dataset.bnInit = "1";
     $("#topStack").addEventListener("click", e => { const t = e.target.closest(".bn-t"); if (t && NARROW.matches) { t.parentElement.classList.toggle("open"); setBarVars(); } }); }
   if ($("#bannerWrap").dataset.h !== html) { $("#bannerWrap").innerHTML = html; $("#bannerWrap").dataset.h = html; const b = $("#geoRe"); if (b) b.onclick = () => api("/api/geo", {});
@@ -5211,10 +5397,10 @@ function renderSearchSide(){
     h = `<div class="sqs">Индекс ещё не построен. Нажмите «Обновить индекс» — это один раз, потом читается только новое.</div>`;
   } else {
     const bs = st.by_status || {}, bits = [];
-    if (bs.empty) bits.push(`без текста (сканы): ${bs.empty}`); if (bs.err) bits.push(`не прочитано: ${bs.err}`);
+    if (bs.empty) bits.push(`без читаемого текста: ${bs.empty}`); if (bs.err) bits.push(`не прочитано: ${bs.err}`);
     if (bs.legacy) bits.push(`старых .doc/.ppt/.xls: ${bs.legacy}`); if (bs.big) bits.push(`слишком больших: ${bs.big}`);
     h = `<div class="sqs"><b>${st.docs}</b> файлов · <b>${st.chunks}</b> фрагментов · ${hsize(st.bytes)}<br><span class="hint" style="margin:0">обновлён ${sWhen(st.updated)}</span></div>`
-      + (bits.length ? `<div class="hint" style="margin-top:6px">${bits.join(" · ")}. <a href="#" class="link" id="sqWhy">Какие именно</a></div>` : "");
+      + (bits.length ? `<div class="hint" style="margin-top:6px">Только по названию: ${bits.join(" · ")}. <a href="#" class="link" id="sqWhy">Показать файлы</a></div>` : "");
     if (bs.nolib) h += ANDROID ? `<div class="sqw">PDF пока ищутся только по названию: на этом телефоне не нашлась библиотека чтения PDF.</div>`
       : `<div class="sqw">PDF сейчас ищутся только по названию: не найдена библиотека pypdfium2 (в готовой программе она есть; при запуске из исходников: <code>pip install pypdfium2</code>).</div>`;
     if (!st.fts && !ANDROID) h += `<div class="sqw">В этом Python нет SQLite FTS5 — поиск работает, но на больших папках медленнее.</div>`;
@@ -5689,7 +5875,8 @@ function renderCourse(){
     for (const it of s.items) {
       const files = (it.files || []).map(f => { const p = (d.dir ? d.dir + "/" : "") + f.path, e = extOf(p);
         return `<div class="mf"><span class="fn" title="${esc(f.title)}">${esc(f.title)}</span><span class="mmeta">${hsize(f.size)}</span>${PREVIEW.has(e) ? `<button data-prev="${esc(p)}">Просмотр</button>` : ""}<button data-ext="${esc(p)}">Открыть</button><button data-rev="${esc(p)}">В папке</button>${aiOn() && aiReadable(p) ? `<button data-ai="${esc(p)}" title="Пересказать или составить вопросы по этому файлу">ИИ</button>` : ""}</div>` + reserveHtml(d, f); }).join("");
-      const site = (it.url ? `<button data-rd="${esc(it.url)}" data-rdn="${esc(it.name)}" class="rdb">Открыть здесь</button>` : "") + (it.url ? `<button class="bsite" data-url="${esc(it.url)}">На сайте</button>` : "");
+      const savedPage = (it.files || []).some(f => /\.html?$/i.test(f.path) && /^страница \(HTML\)$/i.test(f.title));
+      const site = (it.url && !savedPage ? `<button data-rd="${esc(it.url)}" data-rdn="${esc(it.name)}" class="rdb">Открыть здесь</button>` : "") + (it.url ? `<button class="bsite" data-url="${esc(it.url)}">На сайте</button>` : "");
       const extl = it.external ? `<button data-url="${esc(it.external)}">Ссылка</button>` : "";
       const note = it.online_only ? `<div class="mmeta">только онлайн${it.url ? "" : " · недоступно"}</div>` : it.error ? `<div class="mmeta" style="color:var(--bad)">${esc(it.error)}</div>` : (!d.downloaded || it.structure_only ? `<div class="mmeta">не скачано</div>` : "");
       html += `<div class="mi ${it.online_only && !it.url ? "dim" : ""}">${icon(it.modtype)}<div style="min-width:0"><div class="mname"><span class="kb ${KC[it.kind] || "ДР"}">${KC[it.kind] || "ДР"}</span>${esc(it.name)}</div>
@@ -5935,7 +6122,7 @@ cvCollectionApply.onclick = async () => {
 function bindCV(){
   const {c, d} = CV, on = (id, f) => { const b = $("#" + id); if (b) b.onclick = f; };
   on("cvBack", closeCourse); on("cvSite", () => openUrl(d.url || c.url));
-  on("cvGrades", () => { try { rdOpen(new URL(d.url || c.url).origin + "/grade/report/user/index.php?id=" + c.id, "Оценки: " + (d.fullname || c.fullname)); } catch (e) {} }); on("cvDir", () => api("/api/open", {path: d.dir}));
+  on("cvGrades", () => { try { rdOpen(new URL(d.url || c.url).origin + "/grade/report/user/index.php?id=" + c.id, "Оценки: " + (d.fullname || c.fullname)); } catch (e) {} }); on("cvDir", () => api("/api/open", {path: d.dir, folder: true}));
   const openCollection = editing => {
     cvCollectionDir = d.dir;
     cvCollectionName = null;

@@ -1446,6 +1446,9 @@ class App:
         if cached and not live and (not online or time.time() - cached["ts"] < self.READER_TTL):
             return from_cache("" if online else "нет связи с Moodle — показана сохранённая копия")
         if not online:
+            if self.login_state == "offline" and self.offline.get("need_login"):
+                return {"ok": False, "error": "Сессия Moodle истекла. Войдите снова, чтобы открыть эту страницу. "
+                                              "Уже скачанные материалы доступны в курсе."}
             why = "идёт загрузка" if self.job_state != "idle" else "Moodle сейчас недоступен"
             return {"ok": False, "error": f"{why}, а эта страница здесь ещё не открывалась. Откройте её, когда будет связь, — "
                                            "копия сохранится и потом будет читаться без интернета."}
@@ -4046,7 +4049,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self, q) -> bool:
         return self._same_origin() and self._token_ok(self.headers.get("X-Token") or q.get("t", ""))
 
-    def _serve_files(self, rel: str):
+    def _serve_files(self, rel: str, preview=False):
         """Файл из папки с материалами. Докачка частями (Range) нужна видео и аудио: без неё их нельзя перематывать."""
         out = Path(self.app.settings.get("out_dir") or self.app.default_out)
         target = out / rel
@@ -4054,6 +4057,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         try:
             size = target.stat().st_size
+            if preview and target.suffix.lower() in (".html", ".htm") and size <= 8 * 1024 * 1024:
+                page = target.read_bytes()
+                if b'<div class="mo-meta">' in page and b'</head>' in page:
+                    mobile_css = mo.PAGE_MOBILE_CSS.encode("utf-8")
+                    if mobile_css not in page:
+                        page = page.replace(b'</head>', b'<style>' + mobile_css + b'</style></head>', 1)
+                    return self._send(200, page, "text/html; charset=utf-8",
+                                      {"Content-Security-Policy": SANDBOX_CSP, "Referrer-Policy": "no-referrer"})
         except OSError:
             return self._send(404, {"error": "not found"})
         start, end, code = 0, size - 1, 200
@@ -4203,7 +4214,7 @@ class Handler(BaseHTTPRequestHandler):
             tok, _, rel = u.path[3:].partition("/")
             if not self._token_ok(unquote(tok)):
                 return self._send(403, {"error": "forbidden"})
-            return self._serve_files(unquote(rel))
+            return self._serve_files(unquote(rel), preview=q.get("preview") == "1")
         if not self._authorized(q):
             return self._send(403, {"error": "forbidden"})
         if u.path == "/api/pdf/page":
@@ -4582,6 +4593,26 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, TypeError, AttributeError) as exc:
                 return self._send(200, {"ok": False, "error": str(exc)})
             return self._send(200, {"ok": True, **result})
+        if p == "/api/folder":
+            out = self.app._out().resolve()
+            target = (out / str(b.get("path") or "")).resolve()
+            if target != out and not inside(out, target):
+                return self._send(403, {"error": "вне папки сохранения"})
+            folder = target.parent if target.is_file() else target
+            try:
+                entries = []
+                for child in folder.iterdir():
+                    if child.name.startswith(".") or not inside(out, child):
+                        continue
+                    is_dir = child.is_dir()
+                    if is_dir or child.is_file():
+                        entries.append({"name": child.name, "path": child.relative_to(out).as_posix(), "dir": is_dir})
+                entries.sort(key=lambda it: (not it["dir"], it["name"].casefold()))
+            except OSError:
+                return self._send(200, {"ok": False, "error": "Папка недоступна", "location": str(folder)})
+            return self._send(200, {"ok": True, "location": str(folder), "entries": entries,
+                                    "parent": None if folder == out else folder.parent.relative_to(out).as_posix(),
+                                    "selected": target.name if target.is_file() else ""})
         if p == "/api/open":
             out = Path(self.app.settings.get("out_dir") or self.app.default_out)
             rel = b.get("path", "")
