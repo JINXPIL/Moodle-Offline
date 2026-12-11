@@ -36,6 +36,11 @@ class PreviewTests(unittest.TestCase):
                             '<w:t>&lt;script&gt;текст схемы&lt;/script&gt;</w:t></w:r></w:p></w:body></w:document>')
         (out / "Слайды.pptx").write_bytes(b"fake file for renderer")
         (out / "index.html").write_text("<p>Лекция</p>", encoding="utf-8")
+        (out / "Старая страница.html").write_text(
+            '<html><head><title>Страница</title></head><body><div class="mo-meta">Курс</div></body></html>',
+            encoding="utf-8")
+        (out / "Курс").mkdir()
+        (out / "Курс" / "Задание.txt").write_text("Условие", encoding="utf-8")
         (out / "slide.css").write_text("p { color: black; }", encoding="utf-8")
         (out / "slide.woff").write_bytes(b"wOFF")
         cls.app = gui.APP = gui.App()
@@ -46,10 +51,11 @@ class PreviewTests(unittest.TestCase):
         cls.addClassCleanup(server.server_close)
         cls.addClassCleanup(server.shutdown)
 
-    def request(self, path, method="GET", headers=None):
+    def request(self, path, method="GET", headers=None, data=None):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
-            conn.request(method, path, headers={"X-Token": self.app.token, **(headers or {})})
+            body = json.dumps(data).encode() if data is not None else None
+            conn.request(method, path, body=body, headers={"X-Token": self.app.token, **(headers or {})})
             response = conn.getresponse()
             return response.status, response.headers, response.read()
         finally:
@@ -126,6 +132,27 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn("Access-Control-Allow-Origin", page[1])
         self.assertTrue(page[1]["Content-Security-Policy"].startswith("sandbox "))
         self.assertNotIn("allow-same-origin", page[1]["Content-Security-Policy"])
+
+    def test_mobile_view_of_existing_saved_page_preserves_the_original_and_sandbox(self):
+        base = "/f/" + quote(self.app.token) + "/"
+        path = base + quote("Старая страница.html")
+        plain = self.request(path)[2]
+        code, headers, body = self.request(path + "?preview=1")
+        self.assertEqual(code, 200)
+        self.assertIn(b"overflow-wrap:anywhere", body)
+        self.assertNotIn(b"allow-same-origin", headers["Content-Security-Policy"].encode())
+        self.assertEqual(self.request(path)[2], plain)
+        self.assertEqual(self.request(base + "index.html?preview=1")[2], "<p>Лекция</p>".encode())
+
+    def test_local_folder_preview_highlights_the_file_and_cannot_escape_the_library(self):
+        code, _, body = self.request("/api/folder", "POST", data={"path": "Курс/Задание.txt"})
+        folder = json.loads(body)
+        self.assertEqual(code, 200)
+        self.assertTrue(folder["ok"])
+        self.assertEqual(folder["selected"], "Задание.txt")
+        self.assertEqual(folder["parent"], ".")
+        self.assertEqual(folder["entries"], [{"name": "Задание.txt", "path": "Курс/Задание.txt", "dir": False}])
+        self.assertEqual(self.request("/api/folder", "POST", data={"path": "../"})[0], 403)
 
     def test_manual_check_with_timer_off_and_deduplicates_an_in_flight_check(self):
         started, finished = threading.Event(), threading.Event()

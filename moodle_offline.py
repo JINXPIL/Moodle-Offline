@@ -2708,6 +2708,19 @@ class State:
 # ════════════════════════════════════════════════════════════════════════════
 #  ОБРАБОТКА КУРСА
 # ════════════════════════════════════════════════════════════════════════════
+PAGE_MOBILE_CSS = """
+@media screen and (max-width:640px) {
+  body { box-sizing:border-box; width:100%; margin:0 auto; padding:14px 12px; overflow-wrap:anywhere; }
+  h1 { font-size:clamp(1.25rem,5vw,1.65rem); }
+  h2 { font-size:clamp(1.05rem,4.5vw,1.35rem); }
+  .mo-meta { margin-bottom:.85em; }
+  table { max-width:100%; display:block; overflow-x:auto; }
+  td,th { min-width:5.5ch; overflow-wrap:anywhere; }
+  img,video,iframe,object { max-width:100% !important; }
+  .que { padding:.65em; }
+}
+"""
+
 PAGE_CSS = """
 :root{color-scheme:light dark;--fg:#1b1f24;--muted:#5f6b7a;--line:#d8dee6;--bg:#fff;--accent:#2f6fde}
 @media (prefers-color-scheme:dark){:root{--fg:#e6e9ee;--muted:#9aa5b4;--line:#334;--bg:#15181d;--accent:#6ea0ff}}
@@ -2722,7 +2735,7 @@ pre,code{white-space:pre-wrap} h1,h2,h3{line-height:1.25}
 .que .rightanswer,.que .outcome{margin-top:.6em;padding:.6em .8em;border-radius:8px;background:#8881}
 .mo-chapter{border-top:2px solid var(--line);margin-top:2.5em;padding-top:1em}
 @media print{body{margin:0;max-width:none}.mo-meta a{color:inherit}}
-"""
+""" + PAGE_MOBILE_CSS
 
 PAGE_TEMPLATE = """<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
