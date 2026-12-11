@@ -22,7 +22,7 @@ This section is synced from GitHub Releases. Dates are in UTC and summaries use 
 
 | Version | Date | Summary | Packages with SHA-256 |
 | --- | --- | --- | --- |
-| [v1.40.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.1) | 2026-12-11 | Сделать путь к папке читаемым на телефоне | 4/8 · missing: Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.40.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.1) | 2026-12-11 | Сделать путь к папке читаемым на телефоне | 8/8 |
 | [v1.40.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.0) | 2026-12-11 | Автовход на Android, управление входами и обновление README | 7/8 · missing: macOS Apple Silicon |
 | [v1.39.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.9) | 2026-12-11 | Мобильные колонки, прокрутка документов и длинные названия в папках | 8/8 |
 | [v1.39.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.8) | 2026-12-11 | Мобильное управление курсами, папки и просмотр документов | 8/8 |
