@@ -22,7 +22,7 @@ This section is synced from GitHub Releases. Dates are in UTC and summaries use 
 
 | Version | Date | Summary | Packages with SHA-256 |
 | --- | --- | --- | --- |
-| [v1.39.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.9) | 2026-12-11 | Мобильные колонки, прокрутка документов и длинные названия в папках | 3/8 · missing: Windows, Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.39.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.9) | 2026-12-11 | Мобильные колонки, прокрутка документов и длинные названия в папках | 4/8 · missing: Android Universal, Android arm64, Android armv7, Android x86-64 |
 | [v1.39.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.8) | 2026-12-11 | Мобильное управление курсами, папки и просмотр документов | 8/8 |
 | [v1.39.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.7) | 2026-12-10 | Группы в управлении курсами и исправление проверок GitHub Actions | 8/8 |
 | [v1.39.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.6) | 2026-12-10 | Перетаскивание карточек курсов | 8/8 |
