@@ -20,6 +20,7 @@
 
 | Версия | Дата | Что изменилось | Пакеты с SHA-256 |
 | --- | --- | --- | --- |
+| [v1.39.9](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.9) | 2026-12-11 | Мобильные колонки, прокрутка документов и длинные названия в папках | 0/8 · отсутствуют: Windows, Linux x86-64, macOS Apple Silicon, macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
 | [v1.39.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.8) | 2026-12-11 | Мобильное управление курсами, папки и просмотр документов | 8/8 |
 | [v1.39.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.7) | 2026-12-10 | Группы в управлении курсами и исправление проверок GitHub Actions | 8/8 |
 | [v1.39.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.6) | 2026-12-10 | Перетаскивание карточек курсов | 8/8 |
