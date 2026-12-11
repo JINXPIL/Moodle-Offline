@@ -50,6 +50,16 @@ def _call(name: str, *args, default=False):
         return default
 
 
+def session_crypt(data: bytes, protect: bool) -> bytes:
+    """Шифрование сохранённого входа ключом Android Keystore."""
+    method = "encryptSession" if protect else "decryptSession"
+    payload = base64.b64encode(data).decode("ascii")
+    reply = _call(method, payload, default="")
+    if not reply:
+        raise OSError("Android Keystore не смог обработать сохранённый вход.")
+    return base64.b64decode(str(reply), validate=True)
+
+
 def _run(cmd: list[str], timeout: float = 10) -> bool:
     """Запустить внешнюю команду; нет команды, ошибка или зависание (нет приложения Termux:API) → False."""
     if not shutil.which(cmd[0]):

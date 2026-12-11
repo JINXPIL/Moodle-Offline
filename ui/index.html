@@ -959,6 +959,12 @@ body.android .no-android{display:none!important}
 @media (min-width:701px){#coursesView .search{min-width:150px}}   /* строка со всеми кнопками помещается в окно 1280 px; поиск сжимается первым */
 /* ── 1.24.0: настройки по шестерёнке, читаемые шапки и карточки ── */
 @media (min-width:701px){.setbox{width:min(640px,94vw)}}
+.setbox>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:10px 16px;border-bottom:1px solid var(--line)}
+.setbox>header .btn{flex:none}
+.account-remember{display:flex;flex:1 0 100%;min-width:0;align-items:center;flex-wrap:wrap;gap:8px 12px;padding-top:6px}
+.account-remember label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.account-remember input:focus-visible+span{outline:2px solid var(--accent);outline-offset:3px}
+.account-remember .hint{flex:1 1 130px;margin:0}
 .setbody .panel{margin:0}
 #setBtn{color:var(--muted)}
 #net{cursor:pointer}
@@ -2597,7 +2603,7 @@ async function doLogin(){
     $("#lErr").innerHTML = esc(r.error || "Не удалось войти") + (r.hint ? `<div class="hint" style="color:var(--muted);margin-top:6px">${esc(r.hint)}</div>` : "");
     $("#lErr").classList.remove("hidden");
   }
-  else { $("#lPass").value = ""; $("#lCookie").value = ""; }
+  else { $("#lPass").value = ""; $("#lCookie").value = ""; if (r.warning) toast(r.warning, "warn"); }
 }
 $("#offlineBtn").onclick = () => api("/api/offline", {reason: "без входа"});
 $("#loginBtn").onclick = doLogin;
@@ -2621,7 +2627,13 @@ async function loadAccounts(){
     <div class="account-name"><b>${esc(a.name || a.username || "Аккаунт без входа")}</b><small>${esc(a.username && a.name ? a.username + " · " : "")}${esc(a.url)}</small></div>
     ${a.id === r.active ? '<span class="state">Текущий</span>' : '<button class="btn" data-action="switch">Переключиться</button>'}
     <button class="btn" data-action="remove">Удалить аккаунт</button>
-    ${a.id === r.active ? "" : '<button class="btn danger" data-action="purge_preview">Удалить с данными</button>'}</div>`).join("");
+    ${a.id === r.active ? "" : '<button class="btn danger" data-action="purge_preview">Удалить с данными</button>'}
+    <div class="account-remember">
+      <label><span class="sw-t"><input type="checkbox" data-remember ${a.remember ? "checked" : ""}><span></span></span>Запоминать вход</label>
+      <span class="hint">${a.saved_login === "password" ? "Автовход сохранён" : a.saved_login === "session" ? "Сохранена только сессия" :
+        a.has_saved_login ? "Сохранённый вход недоступен" : "Данные входа не сохранены"}</span>
+      ${a.has_saved_login ? '<button class="btn ghost" data-action="forget_login">Очистить вход</button>' : ""}
+    </div></div>`).join("");
 }
 function showAccountDeletion(plan, name = ""){
   accountDeletion = plan;
@@ -2634,14 +2646,14 @@ function showAccountDeletion(plan, name = ""){
     ? plan.paths.map(path => `<li>${esc(path)}</li>`).join("")
     : "<li>На устройстве нет сохранённых файлов этого аккаунта.</li>";
 }
-async function accountAction(action, id, name = ""){
+async function accountAction(action, id, name = "", enabled){
   if (accountsBusy) return;
   accountsBusy = true;
   accountError("");
-  const buttons = $$("#accountsDialog button");
+  const buttons = $$("#accountsDialog button, #accountsDialog [data-remember]");
   buttons.forEach(b => b.disabled = true);
   if (action === "purge") $("#accountDeleteConfirm").textContent = "Удаляю данные…";
-  const r = await api("/api/accounts", {action, id, confirmation: accountDeletion?.confirmation}).catch(() => ({ok: false}));
+  const r = await api("/api/accounts", {action, id, enabled, confirmation: accountDeletion?.confirmation}).catch(() => ({ok: false}));
   if (r.token) return location.replace("/?t=" + encodeURIComponent(r.token));
   if (r.ok && action === "purge_preview") showAccountDeletion({...r, id}, name);
   else {
@@ -2649,7 +2661,11 @@ async function accountAction(action, id, name = ""){
     if (r.ok) {
       await loadAccounts();
       if (action === "purge") toast("Аккаунт и его данные удалены с устройства.", "ok");
-    } else accountError(r.error || "Не удалось изменить аккаунт.");
+      if (id === window.moAccountId && (action === "remember" || action === "forget_login")) $("#lRemember").checked = action === "remember" && enabled;
+    } else {
+      if (action === "remember") await loadAccounts();
+      accountError(r.error || "Не удалось изменить аккаунт.");
+    }
   }
   buttons.forEach(b => b.disabled = false);
   if (accountDeletion) $("#accountDeleteCancel").focus();
@@ -2670,7 +2686,12 @@ $("#accountsList").onclick = e => {
   const row = b.closest("[data-account]");
   const name = row.querySelector("b").textContent;
   if (b.dataset.action === "remove" && !confirm(`Удалить аккаунт «${name}» из программы? Скачанные файлы останутся на устройстве.`)) return;
+  if (b.dataset.action === "forget_login" && !confirm(`Очистить сохранённый вход для «${name}»? Скачанные материалы сохранятся.`)) return;
   accountAction(b.dataset.action, row.dataset.account, name);
+};
+$("#accountsList").onchange = e => {
+  const input = e.target.closest("[data-remember]");
+  if (input) accountAction("remember", input.closest("[data-account]").dataset.account, "", input.checked);
 };
 
 /* ── курсы ── */
@@ -7320,7 +7341,8 @@ async function poll(timeoutMs = 10000){
     if (L.state === "logging" && $("#loginBtn").disabled === false && !$("#lPass").value) { $("#loginBtn").innerHTML = '<span class="spin"></span> Вхожу по сохранённому входу…'; }
     if (L.state !== "logging" && /сохранённ/.test($("#loginBtn").textContent)) $("#loginBtn").textContent = "Войти";
     $("#uname").textContent = (L.user || L.username || "Гость") + (L.state === "offline" ? " · офлайн" : ""); $("#avatar").textContent = (L.user || L.username || "?").trim().split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-    $("#rememberHint").textContent = L.can_encrypt ? "«Запомнить меня»: логин и пароль шифруются средствами Windows (DPAPI) и доступны только вашей учётной записи на этом ПК."
+    $("#rememberHint").textContent = L.can_encrypt ? (IS_APK() ? "«Запомнить меня»: пароль защищён Android Keystore. Если войти по cookie, сохранится только текущая сессия."
+                                                   : "«Запомнить меня»: логин и пароль шифруются средствами Windows (DPAPI) и доступны только вашей учётной записи на этом ПК.")
                                                    : "«Запомнить меня»: сохраню только cookie сессии; когда она истечёт, пароль спросят снова.";
     loadSettings(st); renderData(st.data); renderNet(st); renderJob(st.job); renderNewsBadge(st.news_unread || 0); renderSearchRun(st.search || {}); renderCalBadge(st.cal_badge || 0); calJobWatch(st.job); renderUpdBar(st.update);
     delay = st.job.state !== "idle" ? 600 : 1200;

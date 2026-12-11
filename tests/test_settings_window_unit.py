@@ -50,7 +50,7 @@ check("15. окно настроек на ПК 640 px только в широк
 # --- статус Moodle
 check("16. у статуса два текста: .lg (полный) и .sh (короткий)", 'class="lg"' in html and 'class="sh"' in html)
 check("17. текст статуса пишет одна функция netText — прямых записей в #net .txt нет", "function netText(full, short)" in html and not re.search(r'\$\("#net \.txt"\)\.textContent\s*=', html))
-for w in ["Онлайн", "Медленно", "Недоступен", "Пауза", "Проверка…"]:
+for w in ["Сайт доступен", "Нужен вход", "Медленно", "Недоступен", "Пауза", "Проверка…"]:
     check(f"18. короткая подпись «{w}» есть", f'"{w}"' in html)
 check("19. на телефоне виден короткий текст, на ПК — полный", "#net .sh{display:none}" in html and "#net .lg{display:none}#net .sh{display:inline}" in html)
 net_click = html.partition('$("#net").onclick =')[2].split("function renderMoodleStatus", 1)[0]

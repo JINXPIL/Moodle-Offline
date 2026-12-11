@@ -23,6 +23,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
@@ -34,6 +36,12 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.security.KeyStore;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Мост между Python-программой и Android. Python вызывает эти статические методы через Chaquopy (from java import jclass).
@@ -50,6 +58,52 @@ public final class Bridge {
     private static int noteId = 100;
 
     private Bridge() {}
+
+    private static final String SESSION_KEY = "ru.sevsu.moodleoffline.session.v1";
+    private static final int SESSION_IV_BYTES = 12;
+
+    private static synchronized SecretKey sessionKey(boolean create) throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey key = (SecretKey) store.getKey(SESSION_KEY, null);
+        if (key != null || !create) return key;
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(SESSION_KEY,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build());
+        return generator.generateKey();
+    }
+
+    public static String encryptSession(String payload) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, sessionKey(true));
+            byte[] iv = cipher.getIV();
+            if (iv.length != SESSION_IV_BYTES) return "";
+            byte[] encrypted = cipher.doFinal(Base64.decode(payload, Base64.NO_WRAP));
+            byte[] packed = Arrays.copyOf(iv, iv.length + encrypted.length);
+            System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
+            return Base64.encodeToString(packed, Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String decryptSession(String payload) {
+        try {
+            byte[] packed = Base64.decode(payload, Base64.NO_WRAP);
+            SecretKey key = sessionKey(false);
+            if (key == null || packed.length <= SESSION_IV_BYTES) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, packed, 0, SESSION_IV_BYTES));
+            byte[] plain = cipher.doFinal(packed, SESSION_IV_BYTES, packed.length - SESSION_IV_BYTES);
+            return Base64.encodeToString(plain, Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
 
     // ── открыть ссылку / файл ────────────────────────────────────────────────
     public static boolean openUrl(String url) {

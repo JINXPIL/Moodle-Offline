@@ -190,6 +190,21 @@ def _selftest() -> None:
         assert android.can_open_folder(root), "нет приложения, которое откроет папку (нужны «Файлы»: intent VIEW vnd.android.document/directory)"
         return f"папку {root} откроет приложение «Файлы»"
 
+    def saved_login():
+        from moodle_offline import Vault
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            vault = Vault(path)
+            expected = {"username": "selftest", "password": "test-key-store", "cookies": []}
+            vault.save_secret(expected)
+            raw = vault.secret_path.read_bytes()
+            assert raw.startswith(b"ANDR1") and b"test-key-store" not in raw
+            assert Vault(path).load_secret() == expected
+            vault.forget()
+            assert not Vault(path).load_secret()
+        return "Android Keystore шифрует и восстанавливает вход"
+
     def pdf_preview():
         import android
         from pypdf import PdfWriter
@@ -206,6 +221,6 @@ def _selftest() -> None:
 
     for name, fn in (("imports", imports), ("platform", platform), ("ui", ui), ("libs", libs), ("sqlite", sqlite),
                      ("search", search_index), ("transfer", transfer_loop), ("https", https), ("bridge", bridge),
-                     ("folder", folder), ("pdf_preview", pdf_preview)):
+                     ("folder", folder), ("pdf_preview", pdf_preview), ("saved_login", saved_login)):
         check(name, fn)
     print(f"SELFTEST DONE ok={sum(results)} fail={len(results) - sum(results)}", flush=True)
