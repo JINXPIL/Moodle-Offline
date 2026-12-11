@@ -455,11 +455,17 @@ input.txt:focus,select.txt:focus{border-color:var(--accent)}
 #localFolderDialog{width:min(540px,calc(100% - 20px));max-height:85dvh;background:var(--surface-solid);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px;overflow:hidden}
 #localFolderDialog[open]{display:flex;flex-direction:column}
 #localFolderDialog::backdrop{background:#0008}
+#localFolderDialog .account-head{flex:none}
 #localFolderDialog .account-head h2{min-width:0;overflow-wrap:anywhere}
 #localFolderDialog .account-head button{flex:none}
+#localFolderDialog .cl-actions,#localFolderHint{flex:none}
 #localFolderDialog .cl-actions .btn{height:auto;min-width:0;white-space:normal;overflow-wrap:anywhere;padding-block:6px}
-#localFolderPath{display:block;max-height:5.4em;overflow:auto;overflow-wrap:anywhere;user-select:text;margin:6px 0}
-#localFolderList{display:flex;flex-direction:column;gap:6px;min-height:0;margin-top:8px;overflow:auto;overscroll-behavior:contain}
+.local-folder-location{flex:none;min-width:0;margin-bottom:10px}
+.local-folder-location .hint{display:block;margin:0 0 4px}
+#localFolderPath{display:block;max-height:min(7em,24dvh);overflow:auto;overflow-wrap:anywhere;user-select:text;
+  padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);line-height:1.4}
+#localFolderPath:focus-visible{outline:2px solid var(--accent)}
+#localFolderList{display:flex;flex:1 1 auto;flex-direction:column;gap:6px;min-height:0;margin-top:8px;overflow:auto;overscroll-behavior:contain}
 #localFolderList .btn{display:flex;flex:none;align-items:flex-start;gap:8px;min-width:0;height:auto;min-height:44px;padding:9px 11px;text-align:left;white-space:normal;line-height:1.35}
 #localFolderList .btn span:first-child{flex:none}
 #localFolderList .btn span:last-child{min-width:0;overflow-wrap:anywhere}
@@ -1899,7 +1905,9 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 </dialog>
 <dialog id="localFolderDialog" aria-labelledby="localFolderTitle">
   <div class="account-head"><h2 id="localFolderTitle">Папка на устройстве</h2><button class="btn" id="localFolderClose">Закрыть</button></div>
-  <code id="localFolderPath"></code>
+  <div class="local-folder-location"><span class="hint" id="localFolderPathLabel">Путь к папке</span>
+    <code id="localFolderPath" tabindex="0" aria-labelledby="localFolderPathLabel"></code>
+  </div>
   <div class="cl-actions"><button class="btn" id="localFolderUp">На уровень выше</button><button class="btn" id="localFolderCopy">Копировать путь</button></div>
   <p class="hint" id="localFolderHint" role="status"></p><div id="localFolderList"></div>
 </dialog>
@@ -2463,6 +2471,7 @@ async function showLocalFolder(path, fallback = path){
   const request = localFolderRequest = new AbortController();
   const list = $("#localFolderList"), location = $("#localFolderPath"), hint = $("#localFolderHint");
   location.textContent = fallback;
+  location.scrollTop = 0;
   hint.textContent = "Открываю папку…";
   list.replaceChildren();
   $("#localFolderUp").disabled = true;
@@ -2470,6 +2479,7 @@ async function showLocalFolder(path, fallback = path){
   const result = await apiRaw("/api/folder", {path}, request.signal).catch(() => null);
   if (request.signal.aborted) return;
   location.textContent = result?.location || fallback;
+  location.scrollTop = 0;
   if (!result?.ok) { hint.textContent = result?.error || "Не удалось показать содержимое папки."; return; }
   hint.textContent = result.entries.length ? "" : "Папка пуста.";
   $("#localFolderUp").disabled = result.parent === null;
