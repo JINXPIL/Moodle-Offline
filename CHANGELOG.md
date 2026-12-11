@@ -20,7 +20,7 @@
 
 | Версия | Дата | Что изменилось | Пакеты с SHA-256 |
 | --- | --- | --- | --- |
-| [v1.39.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.8) | 2026-12-11 | Мобильное управление курсами, папки и просмотр документов | 2/8 · отсутствуют: macOS Apple Silicon, macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.39.8](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.8) | 2026-12-11 | Мобильное управление курсами, папки и просмотр документов | 8/8 |
 | [v1.39.7](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.7) | 2026-12-10 | Группы в управлении курсами и исправление проверок GitHub Actions | 8/8 |
 | [v1.39.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.6) | 2026-12-10 | Перетаскивание карточек курсов | 8/8 |
 | [v1.39.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.39.5) | 2026-12-10 | Сократить русский и английский README до быстрого старта Добавить скриншоты и улучшить описание Moodle Offline в README Добавить полный обзор возможностей в оба README Сделать оба README понятнее д… | 7/8 · отсутствуют: macOS Apple Silicon |
