@@ -1341,7 +1341,7 @@ class MoodleClient:
 
     # ── базовый запрос с повторами ──────────────────────────────────────────
     def request(self, method, url, *, kind="page", referer=None, headers=None, stream=False,
-                allow_redirects=True, **kw):
+                allow_redirects=True, retry_tls_eof=False, **kw):
         h = self._headers(kind, referer)
         if headers:
             h.update(headers)
@@ -1359,7 +1359,7 @@ class MoodleClient:
             except requests.exceptions.SSLError as e:
                 self._last_req = time.monotonic()
                 reason = describe_error(e)
-                if ssl_eof(e) and method.upper() in ("GET", "HEAD") and attempt == 0 and self.net_retries:
+                if ssl_eof(e) and (retry_tls_eof or method.upper() in ("GET", "HEAD")) and attempt == 0 and self.net_retries:
                     attempt += 1
                     self._backoff(attempt, reason)
                     continue
@@ -1834,8 +1834,10 @@ class MoodleClient:
     def ajax(self, method: str, args: dict):
         if not self.sesskey:
             self.verify()
+        # Эти два AJAX-вызова только читают календарь, хотя Moodle принимает их через POST.
+        read_calendar = method in ("core_calendar_get_action_events_by_timesort", "core_calendar_get_calendar_monthly_view")
         r = self.request("POST", f"{self.base}/lib/ajax/service.php",
-                         params={"sesskey": self.sesskey, "info": method}, kind="ajax",
+                         params={"sesskey": self.sesskey, "info": method}, kind="ajax", retry_tls_eof=read_calendar,
                          referer=self.base + "/my/", json=[{"index": 0, "methodname": method, "args": args}])
         r.raise_for_status()
         data = r.json()

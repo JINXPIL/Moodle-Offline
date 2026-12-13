@@ -3453,6 +3453,12 @@ class App:
         v = deadlines.view(self.cal_store(), lessons, cfg, time.time(), days=days, show=q.get("show") or "all", course=course,
                            with_done=(q.get("done") == "1") if "done" in q else None, with_gone=q.get("gone") == "1",
                            group=self.own_group())
+        note = str(v["sync"].get("note") or "")
+        if "установите пакет truststore:" in note or ("HTTPSConnectionPool(" in note and "SSLError" in note):
+            # Старые версии сохраняли полный текст исключения вместе с параметрами запроса.
+            reason = mo.describe_error(mo.requests.exceptions.SSLError(note))
+            note = f"Moodle: {reason}."
+        v["sync"]["note"] = mo.scrub_log(note)
         ics = out / deadlines.CALENDAR_DIR / deadlines.ICS_FILE
         v.update({"cfg": cfg, "ics": ics.exists(), "has_lessons": bool(lessons),
                   "offline": self.login_state == "offline" or not self.client})

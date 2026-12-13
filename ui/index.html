@@ -1235,7 +1235,12 @@ body[data-v-electives-full="0"] #electivesView .el-row.full:not(.on){display:non
 .cal-i,.cal-help,#calView .side .sh{display:none}
 button.cchip{font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
 button.cchip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#calView .content{padding-bottom:40px}
+#calView .content{min-width:0;padding-bottom:40px}
+#calSync{margin:0 0 10px;overflow-wrap:anywhere}
+#calSyncDetails{margin-top:5px}
+#calSyncDetails summary{cursor:pointer;width:fit-content;color:var(--text)}
+#calSyncNote{margin:4px 0 0}
+#calGoneT{background:none;border:0;padding:0;color:var(--accent);font:inherit;text-align:start;cursor:pointer}
 #calList .cal-date-block{margin-top:16px}
 #calList .ch2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:8px 2px;border-bottom:1px solid var(--line);font:600 13px var(--font-display);color:var(--muted)}
 #calList .ch2 b{font-size:14.5px;color:var(--text)}
@@ -1275,15 +1280,14 @@ body[data-v-calendar-past="0"] #calList .crow.past{display:none}
   #calView .side .btn{margin:0!important;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:auto;min-height:54px;padding:6px 2px;font-size:11.5px;font-weight:600;line-height:1.15}
   #calView .side .btn .cal-i{display:block}
   #calView .side .btn .lg{display:none}
-  #calView .side .btn .sh{display:block}
+  #calView .side .btn .sh{display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
   body[data-v-calendar-bar="0"] #calView .side{display:none}
   .cal-help{display:block;margin-top:16px}
-  .cchips{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px 10px;padding:0 12px 2px;scrollbar-width:none}
-  .cchips::-webkit-scrollbar{display:none}
-  .cchip{flex:none}
+  .cchips{gap:6px;margin:0 0 10px}
+  .cchip{max-width:100%;overflow-wrap:anywhere}
   .cal-f{display:block}
-  .cal-f1{display:flex;gap:8px;align-items:center}
-  .cal-f1 .seg{flex:1;min-width:0}
+  .cal-f1{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .cal-f1 .seg{flex:1 1 152px;min-width:0}
   .cal-f1 .seg button{flex:1;min-width:0;padding:8px 2px;font-size:13px}
   .cal-more-b{display:inline-flex;align-items:center;justify-content:center;flex:none;height:44px;padding:0 14px}
   .cal-f1 .vwbtn{order:0;margin-left:0;flex:none}
@@ -1813,7 +1817,11 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <label class="cal-done"><span class="sw-t"><input type="checkbox" id="calDone"><span></span></span>сделанное</label>
             </div>
           </div>
-          <div class="hint" id="calSync" style="margin:0 0 10px"></div>
+          <div class="hint" id="calSync">
+            <div id="calSyncStatus" role="status"></div>
+            <details id="calSyncDetails" class="hidden"><summary>Подробности</summary><p id="calSyncNote"></p></details>
+            <button type="button" class="hidden" id="calGoneT"></button>
+          </div>
           <div id="calList"></div>
           <p class="hint cal-help">Сроки сдачи берутся из календаря Moodle. Сданную работу Moodle сам убирает из списка; остальное отмечайте галочкой справа. Кнопки «.ics» и «Офлайн» сверху сохраняют сроки и пары расписания — для календаря телефона и для чтения без интернета.</p>
         </div>
@@ -5822,11 +5830,15 @@ function renderCal(){
     .map(([k, n, t, go]) => go && n ? `<button class="cchip ${k && n ? k : ""}" data-go="${go}" title="Перейти к этому месту в списке"><b>${n}</b>${t}</button>` : `<span class="cchip ${k && n ? k : ""}"><b>${n}</b>${t}</span>`).join("");
   const s = v.sync || {};
   const when = s.last ? new Date(s.last * 1000).toLocaleString("ru-RU", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
-  let info = s.last ? `Сроки обновлены ${when}` + (s.ok === false ? " · последняя попытка не удалась" : "") : "Сроки ещё не загружались — нажмите «Обновить сроки» (нужен вход в Moodle).";
-  if (v.offline && s.last) info += " · показываю сохранённое (без интернета)";
-  if (s.note) info += " · " + s.note;
-  if (v.gone) info += ` · <a id="calGoneT" style="cursor:pointer;color:var(--accent)">${calGone ? "скрыть" : "показать"} убранные с сайта (${v.gone}, вероятно, сданы)</a>`;
-  $("#calSync").innerHTML = info;
+  let info = s.last ? `Сроки обновлены ${when}` : "Сроки ещё не загружались.";
+  if (s.ok === false && (s.last || s.attempt)) info += " · последняя попытка не удалась";
+  if (v.offline && s.last) info += " · показываю сохранённые сроки";
+  $("#calSyncStatus").textContent = info;
+  $("#calSyncDetails").classList.toggle("hidden", !s.note);
+  $("#calSyncNote").textContent = s.note || "";
+  const gone = $("#calGoneT");
+  gone.classList.toggle("hidden", !v.gone);
+  gone.textContent = v.gone ? `${calGone ? "Скрыть" : "Показать"} убранные с сайта сроки (${v.gone})` : "";
   let h = "";
   if (v.overdue.length) h += `<div class="cal-date-block"><div class="ch2 late" id="calOver"><b>Просрочено</b><em class="cdn">${v.overdue.length}</em></div>${v.overdue.map(i => calRow(i, v.now)).join("")}</div>`;
   for (const d of v.days) h += `<div class="cal-date-block">${calDayHead(d)}${d.items.map(i => calRow(i, v.now)).join("")}</div>`;
@@ -5844,7 +5856,7 @@ $("#calChips").onclick = e => {
   const t = b.dataset.go === "over" ? $("#calOver") : $(`#calList .ch2[data-rel="${b.dataset.go}"]`);
   if (t) t.scrollIntoView({block: "start", behavior: "smooth"}); else toast("Этого места в списке сейчас нет — возможно, оно скрыто фильтром", "bad");
 };
-$("#calSync").onclick = e => { if (e.target.id === "calGoneT") { calGone = !calGone; loadCal(); } };
+$("#calGoneT").onclick = () => { calGone = !calGone; loadCal(); };
 $("#calList").onclick = async e => {
   const a = e.target.closest("a[data-u]"); if (a) return openUrl(a.dataset.u);
   const cb = e.target.closest(".crow input[type=checkbox]"); if (!cb) return;
