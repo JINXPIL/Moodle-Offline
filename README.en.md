@@ -15,9 +15,9 @@ Open the [release page](https://github.com/JINXPIL/Moodle-Offline/releases/lates
 | Device | What to download |
 | --- | --- |
 | Windows | `MoodleOffline.exe`. Runs without installing Python. |
-| Android | `MoodleOffline.apk`. The universal build. |
+| Android | `MoodleOffline.apk`, the universal build. If you know your device architecture, you can choose an `arm64-v8a`, `armeabi-v7a`, or `x86_64` APK instead. |
 | Linux x86-64 | `MoodleOffline-linux-x86_64`. Make the file executable before running it. |
-| macOS | The ZIP for your processor, if available in the release. Extract it and open `MoodleOffline.app`. |
+| macOS | `MoodleOffline-macos-arm64.zip` for Apple Silicon or `MoodleOffline-macos-x86_64.zip` for Intel, if available in the release. Extract it and open `MoodleOffline.app`. |
 
 1. Open the app and sign in to your Moodle account. The SevSU address (`https://do.sevsu.ru`) is already filled in. Select **«Запомнить меня»** (Remember me) to restore your sign-in after closing the app.
 2. Under **«Курсы»** (Courses), select the courses you want and click **«Скачать выбранные»** (Download selected). You can choose a download folder in Settings.
@@ -54,8 +54,13 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 - **What it saves.** Files and folders, lecture slides, pages and books, assignment instructions and attachments, quiz descriptions and completed attempts, and IMS/SCORM materials. Access depends on your Moodle account permissions.
 - **How files are organised.** Keep the course sections or group materials by activity type. Configure file names and download rules, keep older copies of replaced files, and create course archives.
 - **How syncing works.** Sync checks the files on your device and downloads new or changed materials. Interrupted downloads can resume where the server supports it.
-- **Download controls.** See the queue, current file, progress, speed, errors, and activity log. Pause, skip a file, or stop the job. The Android app shows progress and the final result in system notifications.
-- **Scheduled updates.** Choose courses and areas to refresh, the interval, retry timing, and allowed hours. Moodle Offline can monitor Moodle availability and alert you when it comes back.
+- **Download controls.** See the queue, current file, progress, speed, errors, and activity log. Pause, skip a file, or stop the job. Android system notifications show the percentage, download speed, current stage, and final result. ZIP creation and waiting for the network each have their own status.
+- **Scheduled updates.** Choose when to refresh courses, the calendar, the timetable, electives, academic records, and the search index. Set intervals, retry timing, and allowed hours. Moodle Offline can alert you when Moodle comes back online.
+
+### Connection checks and diagnostic log
+
+- **Status indicator.** Click it to check the connection now. By default, the app checks your Moodle sign-in page and shows its response time. In **Settings → Gentle mode → Connection indicator address** (Адрес индикатора связи), enter an HTTP(S) address of your choice. **«Вернуть Moodle»** (Restore Moodle) brings back the sign-in page check. Sign-in, downloads, and scheduled updates check Moodle separately.
+- **Diagnostic log.** Open **Downloads → Log → Download log** to save a text file with timestamps, download stages, and errors. The log stays in your profile across restarts. Session keys and tokens are masked when entries are written.
 
 ### Read, search, and organise materials
 
@@ -63,14 +68,14 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 - **Files on Android.** **«Просмотр»** (Preview) uses the built-in viewer, and **«Открыть»** (Open) hands the file to an Android app that supports it. If the system file manager cannot open a folder, Moodle Offline lists its contents, highlights the selected file, and lets you copy the path.
 - **Lecture packages.** Compatible lecture packages offer a table of contents and HTML or PDF export.
 - **Offline search.** Search file names and text inside supported PDFs, Word documents, PowerPoint presentations, Excel spreadsheets, and saved pages. Filter by course or file type and jump to a matching passage, page, or slide where available.
-- **Material collections.** Group copies into lectures, practicals, labs, submitted work, web pages, or folders of your own. Preview files, drag them between folders, or choose a destination from the list. You can edit a saved collection and add new files later. The course folders keep their originals.
+- **Material collections.** Group copies into lectures, practicals, labs, submitted work, web pages, or folders of your own. Preview files, drag them between folders, or choose a destination from the list. Copied file names retain the original course section, including the teaching week when it appears in the section name. The app uses Moodle's assignment information to distinguish course attachments from files you submitted. Edit a saved collection and use **Check for new files** to add to it. The course folders keep their originals.
 
 ### SevSU study tools
 
 | Area | What it offers |
 | --- | --- |
-| **Timetable** | Personal and group timetables, with day, week, month, and list views. Filter by subgroup or class type, save a selected period, configure sources, print, export to `.ics`, or share a group timetable as a file. |
-| **Calendar** | Classes and Moodle deadlines in one agenda, with reminders, completion marks, and `.ics` export. |
+| **Timetable** | Personal and group timetables, with day, week, month, and list views. The full-week overview supports zoom on phones. Filter by subgroup or class type, save a selected period, configure sources, print, export to `.ics`, or share a group timetable as a file. |
+| **Calendar** | Classes and Moodle deadlines in one agenda, with reminders, completion marks, and `.ics` export. On phones, controls and counters wrap to fit the screen. If a refresh fails, the calendar shows saved deadlines and the time of the last successful refresh. |
 | **What's new** | A feed of new or replaced files, announcements, grades, and deadline changes, with device notifications and optional Telegram or webhook delivery. |
 | **Academic record** | A saved copy from the SevSU portal, with grades by semester, a grade average, and credits. |
 | **Electives** | Main and backup choices, available places, allocation results, and class sign-ups where supported by the university site. |
@@ -81,7 +86,7 @@ Use your university's Moodle site or the official Moodle app to submit assignmen
 - **Multiple Moodle accounts.** Profiles keep settings, courses, and saved sign-ins separate. In **«Аккаунты Moodle»** (Moodle accounts), choose whether to remember each sign-in, check what was saved, or clear the sign-in while keeping your downloads.
 - **Course organisation.** Pin, hide, or reorder courses from the **⋯** menu. Course management has separate lists for visible, pinned, and hidden courses. The hidden list identifies courses you hid and courses hidden in Moodle.
 - **Interface options.** Light and dark themes, per-view settings, and control over tab order and visibility. Phones also have three- and four-column layouts, a dedicated reorder mode, and a scrollbar for long lists.
-- **Transfer between devices.** Move materials and notes in a ZIP file or over a local network with a QR code. You can choose your download folder and check for app updates in Settings.
+- **Transfer between devices.** Move materials and notes in a ZIP file or over a local network with a QR code. You can include selected settings, such as your group and download rules. Sign in to Moodle on the new device. Your saved password and session stay on the original device.
 - **Command-line tools.** Download and sync courses, update the search index, search files, save timetables, or monitor Moodle from a terminal.
 
 ### AI and external tools
