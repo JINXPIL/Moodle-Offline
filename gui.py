@@ -2824,7 +2824,7 @@ class App:
         except OSError as e:
             self.tr_sender = None
             return {"ok": False, "error": f"не удалось открыть порт: {mo.describe_error(e)}"}
-        self.rep.log("Передача по Wi-Fi включена на 15 минут.")
+        self.rep.log("Передача по Wi-Fi включена. Раздача закроется через 15 минут без передачи файлов.")
         return {"ok": True, "state": self.transfer_state(include_inventory=False)}
 
     def transfer_address(self, ip):
@@ -2857,6 +2857,18 @@ class App:
             self.tr_sender.stop()
             self.tr_sender = None
             self.rep.log("Передача по Wi-Fi остановлена.")
+        return {"ok": True}
+
+    def transfer_share_archive(self):
+        last = self.tr_last or {}
+        if not ANDROID or not last.get("ok") or last.get("kind") != "export":
+            return {"ok": False, "error": "сначала соберите ZIP-архив"}
+        out, _ = self._tr_roots()
+        archive = out / last["path"]
+        if not archive.is_file():
+            return {"ok": False, "error": "архив перемещён или удалён"}
+        if not android.share_file(archive):
+            return {"ok": False, "error": "не удалось открыть меню отправки. Архив можно найти через «Показать архив»."}
         return {"ok": True}
 
     def _transfer_job(self, params):
@@ -4639,6 +4651,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.app.transfer_serve(b.get("cats") or [], b.get("ip")))
         if p == "/api/transfer/stop":
             return self._send(200, self.app.transfer_stop())
+        if p == "/api/transfer/share":
+            return self._send(200, self.app.transfer_share_archive())
         if p == "/api/transfer/address":
             return self._send(200, self.app.transfer_address(b.get("ip")))
         if p == "/api/transfer/preview":

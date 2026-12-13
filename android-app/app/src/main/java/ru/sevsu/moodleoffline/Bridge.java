@@ -267,7 +267,7 @@ public final class Bridge {
             send.putExtra(Intent.EXTRA_STREAM, uri);
             send.setClipData(ClipData.newRawUri("", uri));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            Intent chooser = Intent.createChooser(send, "Поделиться расписанием");
+            Intent chooser = Intent.createChooser(send, "Поделиться файлом");
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             app.startActivity(chooser);
             return true;
