@@ -20,7 +20,7 @@
 
 | Версия | Дата | Что изменилось | Пакеты с SHA-256 |
 | --- | --- | --- | --- |
-| [v1.40.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.6) | 2026-12-13 | Выровнять шапки диалогов и улучшить перенос данных | 2/8 · отсутствуют: Windows, macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.40.6](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.6) | 2026-12-13 | Выровнять шапки диалогов и улучшить перенос данных | 3/8 · отсутствуют: macOS Intel, Android Universal, Android arm64, Android armv7, Android x86-64 |
 | [v1.40.5](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.5) | 2026-12-13 | Обновить русский и английский README Упростить перенос между устройствами | 8/8 |
 | [v1.40.4](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.4) | 2026-12-13 | Исправление обрезания календаря на телефоне | 8/8 |
 | [v1.40.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.3) | 2026-12-13 | Настраиваемый адрес индикатора связи | 8/8 |
