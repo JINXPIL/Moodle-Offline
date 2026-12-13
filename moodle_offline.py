@@ -498,6 +498,47 @@ def ssl_eof(e: BaseException) -> bool:
     )
 
 
+def normalize_probe_url(value: str) -> str:
+    """Адрес HTTP-проверки без данных для входа. Пустая строка включает проверку Moodle."""
+    error = "Введите полный адрес http:// или https:// без логина, пароля и фрагмента."
+    if not isinstance(value, str):
+        raise ValueError(error)
+    value = value.strip()
+    if not value:
+        return ""
+    if any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in value):
+        raise ValueError(error)
+    try:
+        parts = urlparse(value)
+        if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+                or "#" in value or parts.port == 0):
+            raise ValueError(error)
+        return requests.Request("GET", value).prepare().url
+    except (ValueError, requests.RequestException) as exc:
+        raise ValueError(error) from exc
+
+
+def probe_http_endpoint(url: str, *, use_system_proxy=False) -> tuple[str, str, float | None]:
+    """Проверяет ответ указанного адреса. Сессия Moodle здесь не используется."""
+    started = time.monotonic()
+    try:
+        with requests.Session() as session:
+            session.trust_env = use_system_proxy
+            # Явная пустая авторизация отключает подстановку учётных данных из .netrc.
+            with session.get(url, timeout=(5, 5), stream=True, allow_redirects=False,
+                             auth=lambda request: request) as response:
+                elapsed = time.monotonic() - started
+                status = response.status_code
+    except requests.RequestException as exc:
+        return "down", describe_error(exc), None
+    if status >= 400:
+        return "down", f"HTTP {status}", elapsed
+    detail = f"{elapsed:.1f} с"
+    if 300 <= status < 400:
+        detail += f" · HTTP {status}"
+    return ("ok" if elapsed < 3 else "slow"), detail, elapsed
+
+
 def describe_error(e: BaseException) -> str:
     if isinstance(e, (requests.exceptions.SSLError, ssl.SSLError)):
         if ssl_eof(e):

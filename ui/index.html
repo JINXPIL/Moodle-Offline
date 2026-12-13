@@ -1974,6 +1974,16 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
               <div class="times" style="width:100%"><span class="hint" style="margin:0">в</span><input type="time" id="schedTime" value="03:10"></div></div>
             <div class="row" style="flex-wrap:wrap"><div class="lbl">Таймер и автообновление<small id="watchInfo">как часто проверять Moodle и докачивать недостающее само</small></div>
               <button class="btn" id="watchOpen">Настроить…</button></div>
+            <div class="row" style="flex-wrap:wrap">
+              <label class="lbl" for="indicatorUrl">Адрес индикатора связи<small>Оставьте поле пустым для проверки Moodle. Свой адрес меняет индикатор в шапке. Вход и загрузки проверяют Moodle своим запросом.</small></label>
+              <form id="indicatorForm" style="width:100%;display:flex;flex-wrap:wrap;gap:8px">
+                <input class="txt" id="indicatorUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                       placeholder="Проверка Moodle по умолчанию" style="flex:1 1 100%;min-width:0">
+                <button class="btn" type="submit">Сохранить</button>
+                <button class="btn ghost" type="button" id="indicatorReset">Вернуть Moodle</button>
+                <small class="hint" id="indicatorHint" role="status" style="width:100%;margin:0"></small>
+              </form>
+            </div>
             <details class="adv"><summary>Дополнительно</summary>
               <div class="row no-android"><div class="lbl">Перезапустить программу<small>закроет и сразу откроет снова: если что-то зависло или перестало отвечать</small></div><button class="btn" id="restartBtn">Перезапустить</button></div>
               <div class="row only-android"><div class="lbl">Остановить программу<small>выключит программу в фоне; таймер и автообновление остановятся</small></div><button class="btn danger" id="quitBtn">Остановить</button></div>
@@ -4602,21 +4612,21 @@ let netCheckPending = false, netCheckRevision = 0;
 $("#net").onclick = async () => {
   if (netCheckPending) return;
   netCheckPending = true;
-  renderMoodleStatus(S?.net || {status: "unknown"});
+  renderMoodleStatus(S?.indicator || S?.net || {status: "unknown"});
   try {
     const r = await api("/api/moodle/check", {});
     netCheckPending = false;
     if (!r.ok) throw new Error(r.error);
     if (r.net) {
       netCheckRevision++;
-      if (S) S.net = r.net;
+      if (S) S.indicator = r.net;
       renderMoodleStatus(r.net);
       if (NARROW.matches) toast($("#net .lg").textContent);
     }
   } catch (e) {
     netCheckPending = false;
-    renderMoodleStatus(S?.net || {status: "unknown"});
-    toast("Не удалось проверить доступность Moodle", "bad");
+    renderMoodleStatus(S?.indicator || S?.net || {status: "unknown"});
+    toast("Не удалось проверить адрес индикатора", "bad");
   }
 };
 function renderMoodleStatus(n){
@@ -4625,15 +4635,17 @@ function renderMoodleStatus(n){
   button.setAttribute("aria-busy", String(checking));
   dot.className = "dot " + ({ok:"ok", slow:"slow", down:"down"}[n.status] || "");
   const every = WCHK.interval < 60 ? WCHK.interval + " с" : WCHK.interval < 3600 ? Math.round(WCHK.interval / 60) + " мин" : +(WCHK.interval / 3600).toFixed(1) + " ч";
-  if (checking) { dot.className = "dot"; netText("Проверяю доступность Moodle…", "Проверка…"); }
-  else if (n.paused) { dot.className = "dot"; netText("Проверка Moodle на паузе — " + n.paused, "Пауза"); }
-  else netText({ok:"Moodle доступен", slow:"Moodle отвечает медленно", down:"Moodle недоступен", unknown:"Проверяю сервер…"}[n.status] + (n.detail ? " · " + n.detail : ""),
-               {ok:S?.login?.offline?.need_login ? "Нужен вход" : "Сайт доступен", slow:"Медленно", down:"Недоступен", unknown:"Проверка…"}[n.status] || "Проверка…");
-  button.title = "Проверить доступность Moodle сейчас" + (n.checked ? " · Последняя проверка: " + n.checked : "") +
+  const target = n.host || "Moodle";
+  if (checking) { dot.className = "dot"; netText("Проверяю " + target + "…", "Проверка…"); }
+  else if (n.paused) { dot.className = "dot"; netText("Проверка на паузе — " + n.paused, "Пауза"); }
+  else netText({ok:target + " доступен", slow:target + " отвечает медленно", down:target + " недоступен", unknown:"Проверяю " + target + "…"}[n.status] + (n.detail ? " · " + n.detail : ""),
+               (n.host && n.status !== "unknown" ? {ok:"Адрес доступен", slow:"Медленно", down:"Адрес недоступен"}[n.status] + (n.latency != null ? " · " + n.latency.toFixed(1) + " с" : "") :
+                {ok:S?.login?.offline?.need_login ? "Нужен вход" : "Сайт доступен", slow:"Медленно", down:"Недоступен", unknown:"Проверка…"}[n.status]) || "Проверка…");
+  button.title = "Проверить " + target + " сейчас" + (n.checked ? " · Последняя проверка: " + n.checked : "") +
     (n.paused ? " · " + n.paused : " · интервал " + every);
 }
 function renderNet(st){
-  renderMoodleStatus(st.net);
+  renderMoodleStatus(st.indicator || st.net);
   const g = st.geo, ip = $("#ip");
   if (g.skipped || !g.cc) ip.classList.add("hidden");
   if (g.checked && g.cc) { ip.classList.remove("hidden"); ip.innerHTML = g.warning ? `<span class="dot down"></span>IP ${esc(g.cc)} — выключите VPN` : `<span class="dot ok"></span>IP ${esc(g.ip || "")} · ${esc(g.cc)}`; }
@@ -7221,7 +7233,33 @@ async function olvAuto(){                       // один раз после з
 $("#olvScan").onclick = () => olvLoad(true);
 setTimeout(olvAuto, 5000);
 
-function setOpen(){ $("#setModal").classList.remove("hidden"); olvLoad(false); }
+async function saveIndicatorAddress(url){
+  const form = $("#indicatorForm"), hint = $("#indicatorHint");
+  if (form.getAttribute("aria-busy") === "true") return;
+  form.setAttribute("aria-busy", "true");
+  form.querySelectorAll("button").forEach(button => button.disabled = true);
+  hint.textContent = "Сохраняю…";
+  try {
+    const r = await api("/api/settings", {indicator_url: url});
+    if (!r.ok) throw new Error(r.error);
+    $("#indicatorUrl").value = url;
+    if (S) S.settings.indicator_url = url;
+    hint.textContent = url ? "Адрес сохранён." : "Включена проверка Moodle.";
+    $("#net").click();
+  } catch (e) {
+    hint.textContent = e.message || "Не удалось сохранить адрес.";
+  } finally {
+    form.removeAttribute("aria-busy");
+    form.querySelectorAll("button").forEach(button => button.disabled = false);
+  }
+}
+$("#indicatorForm").onsubmit = e => { e.preventDefault(); saveIndicatorAddress($("#indicatorUrl").value.trim()); };
+$("#indicatorReset").onclick = () => saveIndicatorAddress("");
+function setOpen(){
+  $("#indicatorUrl").value = S?.settings?.indicator_url || "";
+  $("#indicatorHint").textContent = "";
+  $("#setModal").classList.remove("hidden"); olvLoad(false);
+}
 function setHide(){ $("#setModal").classList.add("hidden"); }
 $("#setBtn").onclick = setOpen; $("#setClose").onclick = setHide;
 $("#setModal").addEventListener("click", e => { if (e.target === e.currentTarget) setHide(); });
@@ -7337,7 +7375,7 @@ async function poll(timeoutMs = 10000){
   if (why) { pollFails++; lostShow(why, msg); pollTimer = setTimeout(poll, 3000); return why; }
   pollFails = 0;
   // Запоздавший ответ фонового опроса не должен затирать свежий результат по кнопке.
-  if (netRevision !== netCheckRevision && S) st.net = S.net;
+  if (netRevision !== netCheckRevision && S) st.indicator = S.indicator;
   S = st; seq = st.job.seq;
   closingSeen = st.closing || "";                                 // пустое — закрываться не нужно (например, новая копия не запустилась)
   closingWhy = st.closing_why || "";                              // зачем закрываемся: restart — кнопка, иначе новая версия

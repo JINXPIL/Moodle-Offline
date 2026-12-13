@@ -376,6 +376,12 @@ class App:
         self.active_course_ids = ()
         self.completed_course_ids = set()
         self.net = {"status": "unknown", "detail": "", "latency": None, "checked": None}
+        try:
+            self.settings["indicator_url"] = mo.normalize_probe_url(self.settings.get("indicator_url", ""))
+        except ValueError:
+            self.settings["indicator_url"] = ""
+        self.indicator_lock = threading.Lock()
+        self.indicator = {}
         self.geo = {"ip": None, "cc": None, "checked": False, "warning": ""}
         self.started = time.monotonic()
         self.last_poll = self.started
@@ -506,6 +512,33 @@ class App:
         finally:
             self.probe_lock.release()
 
+    def indicator_state(self):
+        with self.lock:
+            url = self.settings.get("indicator_url")
+            if not url:
+                return {**self.net, "checking": self.probe_lock.locked()}
+            current = self.indicator
+            return {"status": "unknown", **current, "host": urlparse(url).netloc,
+                    "checking": self.indicator_lock.locked()}
+
+    def probe_indicator(self):
+        with self.lock:
+            url = self.settings.get("indicator_url")
+            use_system_proxy = bool(self.settings.get("use_system_proxy"))
+        if not url:
+            return self.probe_moodle(manual=True)
+        if not self.indicator_lock.acquire(blocking=False):
+            return {"ok": True, "checking": True}
+        try:
+            status, detail, latency = mo.probe_http_endpoint(url, use_system_proxy=use_system_proxy)
+            with self.lock:
+                if url == self.settings.get("indicator_url"):
+                    self.indicator = {"status": status, "detail": detail, "latency": latency,
+                                      "checked": datetime.now().strftime("%H:%M:%S")}
+        finally:
+            self.indicator_lock.release()
+        return {"ok": True, "net": self.indicator_state()}
+
     def note_poll(self):
         """Окно спросило состояние: оно живо и ничего не закрывало."""
         self.last_poll = time.monotonic()
@@ -544,6 +577,17 @@ class App:
                         with self.lock:
                             if not self.probe_lock.locked():
                                 self.net["paused"] = "проверка выключена" if not chk["enabled"] else "вне заданного времени"
+                    if self.settings.get("indicator_url"):
+                        if active:
+                            try:
+                                self.probe_indicator()
+                            except Exception as e:
+                                log_error("проверка адреса индикатора", e, self.rep)
+                        else:
+                            with self.lock:
+                                if not self.indicator_lock.locked():
+                                    self.indicator["paused"] = ("проверка выключена" if not chk["enabled"]
+                                                                else "вне заданного времени")
                     interval = chk["interval"] if chk["enabled"] else watch.DEFAULT_INTERVAL
                     if self.job_state != "idle":
                         interval = max(interval, HEARTBEAT_BUSY)
@@ -4397,7 +4441,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/calendar/page":
             return self._send(200, self.app.cal_page())
         if p == "/api/moodle/check":
-            return self._send(200, self.app.probe_moodle(manual=True))
+            return self._send(200, self.app.probe_indicator())
         if p == "/api/login":
             return self._send(200, self.app.login(b.get("url", ""), b.get("username", ""), b.get("password", ""),
                                              bool(b.get("remember")), b.get("cookie", "")))
@@ -4421,14 +4465,24 @@ class Handler(BaseHTTPRequestHandler):
             allowed = {"mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours", "quiet_hours_on",
                        "page_delay", "file_delay", "wait_minutes", "use_system_proxy", "original_names",
                        "index_in_mode2", "wait_for_server", "no_geo_check", "base_url", "android_wakelock", "keep_versions", "save_grades"}
+            if "indicator_url" in b:
+                try:
+                    b["indicator_url"] = mo.normalize_probe_url(b["indicator_url"])
+                except ValueError as e:
+                    return self._send(200, {"ok": False, "error": str(e)})
+                allowed.add("indicator_url")
             with self.app.lock:
                 if self.app.settings.get("username") or self.app.settings.get("account_user_id"):
                     allowed.discard("base_url")
                 if "out_dir" in b and (error := self.app.out_conflict(b["out_dir"])):
                     return self._send(200, {"ok": False, "error": error})
+                indicator_changed = "indicator_url" in b and self.app.settings.get("indicator_url") != b["indicator_url"]
                 for k, v in b.items():
                     if k in allowed:
                         self.app.settings[k] = v
+                if indicator_changed:
+                    self.app.indicator = {}
+                    self.app.probe_kick = True
                 if self.app.settings.get("no_geo_check"):
                     self.app.geo = {"ip": None, "cc": None, "checked": False, "warning": "", "skipped": True}
                 if self.app.settings.get("quiet_hours"):
@@ -4767,13 +4821,15 @@ class Handler(BaseHTTPRequestHandler):
                       "remember": bool(st.get("remember", True)), "can_encrypt": self.app.vault.can_encrypt,
                       "offline": self.app.offline if self.app.login_state == "offline" else None,
                       "has_cache": self.app.OFFLINE_FILE.exists()},
-            "net": {**self.app.net, "checking": self.app.probe_lock.locked()}, "geo": self.app.geo,
+            "net": {**self.app.net, "checking": self.app.probe_lock.locked()}, "indicator": self.app.indicator_state(),
+            "geo": self.app.geo,
             "job": {**self.app.download_queue_info(), "kind": self.app.job_kind,
                     "started": self.app.job_started, "finished": self.app.job_finished,
                     "result": self.app.last_result, "auto_section": self.app.auto_section, **snap},
             "settings": {**{k: st.get(k) for k in ("mode", "out_dir", "pdf", "zip", "course_ids", "quiet_hours",
                                                    "quiet_hours_on", "schedule_on", "schedule_time", "wait_for_server",
-                                                   "use_system_proxy", "original_names", "index_in_mode2", "no_geo_check", "android_wakelock")},
+                                                   "use_system_proxy", "original_names", "index_in_mode2", "no_geo_check", "android_wakelock",
+                                                   "indicator_url")},
                          "keep_versions": bool(st.get("keep_versions", True)), "save_grades": bool(st.get("save_grades", True))},
             "platform": os.name, "system": "android" if ANDROID else desktop.system(), "android": ANDROID, "android_info": self.app.android_info() if ANDROID else None, "browser_pdf": bool(mo.find_browser()),
             "news_unread": self.app.news_unread(),
