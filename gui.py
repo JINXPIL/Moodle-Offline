@@ -2798,16 +2798,15 @@ class App:
         info["qr"] = qr.to_svg(qr.make(info["url"]))
         return info
 
-    def transfer_state(self):
-        out, data = self._tr_roots()
-        inv = transfer.inventory(out, data)
+    def transfer_state(self, include_inventory=True):
+        inv = transfer.inventory(*self._tr_roots()) if include_inventory else None
         busy = self.job_state != "idle" and self.job_kind == "transfer"
         prog = None
         if busy:
             f = self.rep.snapshot(self.rep.seq)["file"]
             prog = {"title": f["title"], "done": f["done"], "total": f["total"], "speed": f["speed"]} if f else {}
         return {"busy": busy, "prog": prog, "cats": [{"id": i, "title": t, "hint": h, "default": i in transfer.DEFAULT_CATS, **inv.get(i, {"files": 0, "bytes": 0, "stamp": 0})}
-                         for i, t, h in transfer.CATS],
+                         for i, t, h in transfer.CATS] if inv is not None else None,
                 "sender": self._tr_sender_info(), "last": self.tr_last, "android": ANDROID, "apk": android.is_apk(),
                 "dir": "Перенос"}
 
@@ -2825,8 +2824,33 @@ class App:
         except OSError as e:
             self.tr_sender = None
             return {"ok": False, "error": f"не удалось открыть порт: {mo.describe_error(e)}"}
-        self.rep.log(f"Передача по Wi-Fi включена на 15 минут: {self.tr_sender.info(self.tr_ip)['url']}")
-        return {"ok": True, "state": self.transfer_state()}
+        self.rep.log("Передача по Wi-Fi включена на 15 минут.")
+        return {"ok": True, "state": self.transfer_state(include_inventory=False)}
+
+    def transfer_address(self, ip):
+        sender = self.tr_sender
+        if not sender or not sender.active:
+            return {"ok": False, "error": "передача остановлена. Запустите её снова."}
+        self.tr_ip = sender.info(ip)["ip"]
+        return {"ok": True, "state": self.transfer_state(include_inventory=False)}
+
+    def transfer_preview(self, address, cats, force):
+        """Сводка файлов для приёма по Wi-Fi. Подтверждение заново сверяет данные перед записью."""
+        cats = [c for c in transfer.CAT_IDS if c in (cats or [])]
+        if not cats:
+            return {"ok": False, "error": "отметьте, что принять"}
+        try:
+            base, _ = transfer.parse_address(address)
+            manifest = transfer.fetch_manifest(base)
+            out, data = self._tr_roots()
+            plan = transfer.make_plan(manifest, cats, out, data, bool(force))
+            transfer.check_space(plan, out, data)
+        except transfer.TransferError as e:
+            return {"ok": False, "error": mo.scrub_log(e)}
+        return {"ok": True, "device": str(manifest.get("device") or "")[:120], "files": len(plan["items"]),
+                "bytes": plan["bytes"], "settings": bool(plan["settings"]), "kept": len(plan["notes"]),
+                "categories": [title for key, title, _ in transfer.CATS
+                               if key in cats and key in (manifest.get("cats") or {})]}
 
     def transfer_stop(self):
         if self.tr_sender:
@@ -2902,33 +2926,33 @@ class App:
         return ", ".join(parts) + "."
 
     def transfer_upload(self, rfile, length, cats, force):
-        """Архив, выбранный в окне, приходит сюда потоком — кладём во временный файл и запускаем импорт."""
+        """Принимает ZIP потоком. Каждый запрос владеет своим временным файлом до передачи задачи."""
         if self.job_state != "idle":
             return {"ok": False, "error": "сейчас идёт другая задача"}
-        tmp = self.data_dir / "incoming_transfer.zip"
-        mo.fmkdir(tmp.parent)
-        got = 0
-        with mo.fopen(tmp, "wb") as f:
-            while got < length:
-                chunk = rfile.read(min(1 << 20, length - got))
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-        if got != length:
-            mo.funlink(tmp)
-            return {"ok": False, "error": "файл передался не до конца — попробуйте ещё раз"}
+        if length <= 0 or not any(c in transfer.CAT_IDS for c in cats):
+            return {"ok": False, "error": "выберите архив и отметьте, что принять"}
+        mo.fmkdir(self.data_dir)
+        fd, path = tempfile.mkstemp(prefix="incoming-transfer-", suffix=".zip", dir=self.data_dir)
+        job_owns_file = False
         try:
-            man = transfer.read_archive_manifest(tmp)
-        except transfer.TransferError as e:
-            mo.funlink(tmp)
-            return {"ok": False, "error": str(e)}
-        r = self.start_job({"kind": "transfer", "action": "import", "cats": cats, "file": str(tmp), "force": force})
-        if not r.get("ok"):
-            mo.funlink(tmp)
-        r["summary"] = man.get("cats", {})
-        r["device"], r["created"] = man.get("device", ""), man.get("created", "")
-        return r
+            left = length
+            with os.fdopen(fd, "wb") as target:
+                while left:
+                    chunk = rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        return {"ok": False, "error": "файл передался не до конца — попробуйте ещё раз"}
+                    target.write(chunk)
+                    left -= len(chunk)
+            man = transfer.read_archive_manifest(Path(path))
+            result = self.start_job({"kind": "transfer", "action": "import", "cats": cats, "file": path, "force": force})
+            job_owns_file = result.get("ok", False)
+            return {**result, "summary": man.get("cats", {}), "device": man.get("device", ""),
+                    "created": man.get("created", "")}
+        except (transfer.TransferError, OSError) as exc:
+            return {"ok": False, "error": mo.describe_error(exc)}
+        finally:
+            if not job_owns_file:
+                mo.funlink(path)
 
     # ── поиск по материалам ──
     def search_index(self) -> search.Index:
@@ -4372,7 +4396,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/oldver":
             return self._send(200, self.app.oldver_scan())
         if u.path == "/api/transfer":
-            return self._send(200, self.app.transfer_state())
+            return self._send(200, self.app.transfer_state(include_inventory=q.get("live") != "1"))
         if u.path == "/api/rules":
             return self._send(200, self.app.rules_info())
         if u.path == "/api/news":
@@ -4615,6 +4639,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, self.app.transfer_serve(b.get("cats") or [], b.get("ip")))
         if p == "/api/transfer/stop":
             return self._send(200, self.app.transfer_stop())
+        if p == "/api/transfer/address":
+            return self._send(200, self.app.transfer_address(b.get("ip")))
+        if p == "/api/transfer/preview":
+            return self._send(200, self.app.transfer_preview(b.get("address") or "", b.get("cats"), b.get("force")))
         if p in ("/api/transfer/export", "/api/transfer/pull"):
             if p.endswith("export") and not b.get("cats"):
                 return self._send(200, {"ok": False, "error": "отметьте, что переносить"})
