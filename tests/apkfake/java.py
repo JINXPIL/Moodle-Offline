@@ -1,5 +1,7 @@
 """Подделка модуля java из Chaquopy для проверки моста на компьютере."""
+import base64
 import json, os
+import zlib
 
 LOG = os.environ.get("FAKE_BRIDGE_LOG", os.path.join(__import__("tempfile").gettempdir(), "apkfake_run", "calls.log"))
 STATE = {"all_files": False, "battery": False, "autostart": False, "wake": False}
@@ -11,6 +13,15 @@ def _log(name, *args):
 
 
 class Bridge:
+    # Только для теста моста: имитируем непрозрачный обратимый ответ Keystore.
+    @staticmethod
+    def encryptSession(payload):
+        return base64.b64encode(zlib.compress(base64.b64decode(payload, validate=True))).decode("ascii")
+
+    @staticmethod
+    def decryptSession(payload):
+        return base64.b64encode(zlib.decompress(base64.b64decode(payload, validate=True))).decode("ascii")
+
     @staticmethod
     def openUrl(u): _log("openUrl", u); return True
     @staticmethod

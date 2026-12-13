@@ -79,13 +79,12 @@ SLEEP_GAP = 45.0                    # между двумя проходами �
 ERROR_LOG = "errors.log"            # сбои внутри программы (без паролей и ключей): для разбора, когда «что-то перестало отвечать»
 ERROR_LOG_MAX = 200_000
 _ERR_SEEN: dict = {}                # (где, что) → когда писали в последний раз: одинаковый сбой каждые 5 секунд журнал не засоряет
-_SECRET_RE = re.compile(r"(sesskey|token|moodlesession|password|passwd|secret|cookie|key)=([^&\s'\"]+)", re.I)
-_AIKEY_RE = re.compile(r"(sk-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{20,}|Bearer\s+\S+)")     # ключи нейросетей
+DIAGNOSTIC_LOG = "diagnostics.log"
+DIAGNOSTIC_LOG_MAX = 256 * 1024
 
 
 def scrub(text, limit: int = 400) -> str:
-    """Текст ошибки без значений вида «sesskey=…», «token=…», «password=…» (в сообщениях requests бывают адреса с параметрами)."""
-    return _AIKEY_RE.sub("…", _SECRET_RE.sub(lambda m: m.group(1) + "=…", str(text)))[:limit]
+    return mo.scrub_log(text)[:limit]
 
 
 def log_error(where: str, exc: BaseException, rep=None) -> str:
@@ -153,6 +152,7 @@ class GuiReporter(mo.Reporter):
         self.glock = threading.Lock()
         self.lines = deque(maxlen=1500)
         self.seq = 0
+        self.diagnostic_log = Path(app.data_dir) / DIAGNOSTIC_LOG if getattr(app, "data_dir", None) else None
         self.downloads = deque(maxlen=400)
         self.dseq = 0
         self.reset()
@@ -175,10 +175,26 @@ class GuiReporter(mo.Reporter):
         self.schedule_step = {"step": step, "detail": detail, "revision": revision + int(saved)}
 
     def emit(self, msg, level):
+        now = datetime.now().astimezone()
+        msg = mo.scrub_log(msg).strip("\n")
         with self.glock:
             self.seq += 1
-            self.lines.append({"seq": self.seq, "t": datetime.now().strftime("%H:%M:%S"), "level": level,
-                               "msg": msg.strip("\n")})
+            self.lines.append({"seq": self.seq, "t": now.strftime("%H:%M:%S"), "level": level, "msg": msg})
+            if self.diagnostic_log is not None:
+                entry = f"{now.isoformat(timespec='seconds')} [{level}] {msg[:8000]}\n".encode("utf-8")
+                with contextlib.suppress(OSError):
+                    self.diagnostic_log.parent.mkdir(parents=True, exist_ok=True)
+                    if (self.diagnostic_log.exists()
+                            and self.diagnostic_log.stat().st_size + len(entry) > DIAGNOSTIC_LOG_MAX):
+                        self.diagnostic_log.replace(self.diagnostic_log.with_suffix(".log.1"))
+                    with self.diagnostic_log.open("ab") as log:
+                        log.write(entry)
+
+    def diagnostic_text(self):
+        older = self.diagnostic_log.with_suffix(".log.1")
+        with self.glock:
+            return mo.scrub_log("".join(path.read_text(encoding="utf-8", errors="replace")
+                                        for path in (older, self.diagnostic_log) if path.is_file()))
 
     def plan(self, courses):
         self.plan_courses = [{"id": c.id, "name": c.fullname or str(c.id), "state": "wait", "new": 0, "skip": 0, "fail": 0, "bytes": 0}
@@ -338,6 +354,7 @@ class App:
         self.settings.setdefault("out_dir", str(self.default_out))
         self.ui = uistate.Store(self.data_dir)          # настройки окна (вид, тема…) — переживают перезапуск и обновление
         self.rep = GuiReporter(self)
+        self.rep.log(f"{mo.APP_NAME} {mo.VERSION} · {('Android' if ANDROID else sys.platform)} · запуск профиля")
         if getattr(self.vault, "restored", ""):
             self.rep.log(self.vault.restored, "warn")
         self.idle_control = mo.Control()
@@ -2554,8 +2571,11 @@ class App:
                           "waiting_window": "Тихие часы", "stopping": "Останавливаю…"}.get(state)
                 speed = overall.get("speed", 0) if not status and (not total or self.job_kind == "auto") else 0
                 file = self.rep.file
+                archive = file and file["title"] == mo.ARCHIVE_STEP
                 delay = None
-                if not speed and state in ("running", "waiting_network"):
+                if archive:
+                    speed = 0
+                elif not speed and state in ("running", "waiting_network"):
                     delay = android.download_restriction()
                     if not delay and file and (file["total"] is not None or not file["quiet"]):
                         if time.monotonic() - file["_last_rx"] >= 20:
@@ -2564,7 +2584,8 @@ class App:
                     self.rep.log(f"Фоновая загрузка: {delay}.")
                 last_reported_delay = delay
                 detail = f"{highest}% · {mo.hsize(speed)}/с"
-                label = delay or status or (self.auto_section if speed else "Обрабатываю материалы")
+                label = delay or status or (mo.ARCHIVE_STEP if archive else
+                                            self.auto_section if speed else "Обрабатываю материалы")
                 if label:
                     detail += f" · {label}"
                 android.download_status(title, detail, highest)
@@ -2907,7 +2928,7 @@ class App:
             self.search_prog = {**d, "running": True}
         try:
             r = mo.search_pass(out, self.settings, self.rep, full=full, stop=self.search_ev, progress=prog)
-            self.search_last = ({"ok": not r.get("stopped"), "text": mo.search_summary(r), **r} if r
+            self.search_last = ({**r, "indexed": r.get("ok", 0), "ok": not r.get("stopped"), "text": mo.search_summary(r)} if r
                                 else {"ok": False, "text": "Индекс не обновлён — подробности в журнале"})
         except Exception as e:  # noqa: BLE001
             self.search_last = {"ok": False, "text": f"Индекс не обновлён: {mo.describe_error(e)}"}
@@ -4269,6 +4290,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_lecture_export(q)
         if u.path == "/api/office/page":
             return self._serve_office_page(q)
+        if u.path == "/api/diagnostics":
+            return self._send(200, self.app.rep.diagnostic_text(), "text/plain; charset=utf-8",
+                              {"Content-Disposition": 'attachment; filename="moodle-offline-diagnostics.txt"'})
         if u.path == "/api/state":
             if not self.app.window_seen and android.is_apk():
                 self.app.window_seen = True

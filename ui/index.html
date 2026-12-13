@@ -319,6 +319,9 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-to
 .b-new{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
 .b-copy{background:var(--bg2);color:var(--muted)}
 .b-fail{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.log-panel{display:flex;flex-direction:column;min-height:0;min-width:0}
+.log-actions{padding:8px 18px;border-bottom:1px solid var(--line)}
+.log-panel .log{flex:1}
 .log{overflow:auto;font:12.5px/1.55 "Cascadia Mono",Consolas,ui-monospace,monospace;padding:10px 18px;white-space:pre-wrap;min-height:0}
 .log .warn{color:color-mix(in srgb,var(--warn) 85%,var(--text))}.log .error{color:var(--bad)}.log .debug{color:var(--faint)}
 .log .ts{color:var(--faint);margin-right:8px}
@@ -1856,7 +1859,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         <div id="downloadFiles"><div class="empty">Здесь появятся скачанные файлы.</div></div>
       </div>
       <div class="list hidden" id="elist"></div>
-      <div class="log hidden" id="log"></div>
+      <section class="log-panel hidden" id="logPanel" aria-label="Журнал">
+        <div class="log-actions"><a class="btn" id="diagnosticsDownload" download="moodle-offline-diagnostics.txt">Скачать журнал</a></div>
+        <div class="log" id="log"></div>
+      </section>
     </div>
   </section>
 </div>
@@ -3757,8 +3763,9 @@ $("#schToView").onclick = () => schSide(false);
 /* страница расписания на телефоне не прокручивается — прокручивается само расписание */
 function lockPage(){ document.body.classList.toggle("sched-lock", NARROW.matches && view === "schedule"); if (!NARROW.matches) schSide(false); setBarVars(); }
 NARROW.addEventListener("change", lockPage);
+$("#diagnosticsDownload").href = "/api/diagnostics?t=" + encodeURIComponent(T);
 $$(".tab").forEach(t => t.onclick = () => { tab = t.dataset.tab; $$(".tab").forEach(x => x.classList.toggle("on", x === t));
-  $("#dlist").classList.toggle("hidden", tab !== "files"); $("#elist").classList.toggle("hidden", tab !== "errors"); $("#log").classList.toggle("hidden", tab !== "log");
+  $("#dlist").classList.toggle("hidden", tab !== "files"); $("#elist").classList.toggle("hidden", tab !== "errors"); $("#logPanel").classList.toggle("hidden", tab !== "log");
   $("#dock").classList.remove("collapsed"); if (tab === "log") $("#log").scrollTop = 1e9; });
 
 /* ── менеджер загрузок ── */
