@@ -20,7 +20,7 @@
 
 | Версия | Дата | Что изменилось | Пакеты с SHA-256 |
 | --- | --- | --- | --- |
-| [v1.40.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.3) | 2026-12-13 | Настраиваемый адрес индикатора связи | 4/8 · отсутствуют: Android Universal, Android arm64, Android armv7, Android x86-64 |
+| [v1.40.3](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.3) | 2026-12-13 | Настраиваемый адрес индикатора связи | 8/8 |
 | [v1.40.2](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.2) | 2026-12-13 | Журнал диагностики и исправления автообновления | 8/8 |
 | [v1.40.1](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.1) | 2026-12-11 | Сделать путь к папке читаемым на телефоне | 8/8 |
 | [v1.40.0](https://github.com/JINXPIL/Moodle-Offline/releases/tag/v1.40.0) | 2026-12-11 | Автовход на Android, управление входами и обновление README | 7/8 · отсутствуют: macOS Apple Silicon |
