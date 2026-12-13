@@ -19,7 +19,9 @@ cookie, имя пользователя, пути папок и всё оста�
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -592,6 +594,7 @@ class Sender:
         self.bind, self.port = bind, port
         self.code = new_code()
         self.man: dict = {}
+        self.manifest_bytes = b""
         self.httpd = None
         self.expires = 0.0
         self.clients: set = set()
@@ -600,14 +603,17 @@ class Sender:
         self.bad = 0
         self.locked = False
         self._timer = None
+        self._lifecycle = threading.RLock()
 
     # ── управление ──
     def start(self) -> dict:
         self.man = build_manifest(self.out, self.data, self.cats, self.settings)
+        self.manifest_bytes = json.dumps(self.man, ensure_ascii=False).encode("utf-8")
         sender = self
 
         class H(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.0"
+            protocol_version = "HTTP/1.1"
+            timeout = 20
 
             def log_message(self, *a):
                 pass
@@ -623,25 +629,44 @@ class Sender:
         self.port = self.httpd.server_address[1]
         self.expires = time.time() + self.ttl
         threading.Thread(target=self.httpd.serve_forever, daemon=True, name="transfer-send").start()
-        self._timer = threading.Timer(self.ttl, self.stop)
+        self._schedule_expiry(self.ttl)
+        return self.info()
+
+    def _schedule_expiry(self, delay):
+        self._timer = threading.Timer(delay, self._expire)
         self._timer.daemon = True
         self._timer.start()
-        return self.info()
+
+    def _expire(self):
+        with self._lifecycle:
+            if self.httpd is None:
+                return
+            left = self.expires - time.time()
+            if left <= 0 or self.locked:
+                self.stop()
+            else:
+                self._schedule_expiry(left)
+
+    def _record_bytes(self, count):
+        with self._lifecycle:
+            self.served_bytes += count
+            self.expires = time.time() + self.ttl
 
     @property
     def active(self) -> bool:
         return self.httpd is not None and not self.locked and time.time() < self.expires
 
     def stop(self) -> None:
-        if self._timer:
-            self._timer.cancel()
-        if self.httpd:
+        with self._lifecycle:
+            if self._timer:
+                self._timer.cancel()
+            server, self.httpd = self.httpd, None
+        if server:
             try:
-                threading.Thread(target=self.httpd.shutdown, daemon=True).start()
-                self.httpd.server_close()
+                threading.Thread(target=server.shutdown, daemon=True).start()
+                server.server_close()
             except OSError:
                 pass
-            self.httpd = None
 
     def info(self, ip: str | None = None) -> dict:
         ips = local_ips() or ["127.0.0.1"]
@@ -683,13 +708,13 @@ class Sender:
                 return self._send(h, 200, _PAGE.format(code=show_code(self.code), device=self.man.get("device") or "компьютер").encode("utf-8"),
                                   "text/html; charset=utf-8", head)
             if rest == ["manifest.json"]:
-                return self._send(h, 200, json.dumps(self.man, ensure_ascii=False).encode("utf-8"),
-                                  "application/json; charset=utf-8", head)
+                return self._send(h, 200, self.manifest_bytes, "application/json; charset=utf-8", head)
             if rest[0] == "f" and len(rest) == 2 and rest[1].isdigit():
                 return self._file(h, int(rest[1]), head)
             if rest == ["archive.zip"]:
                 return self._archive(h, head)
-        except (BrokenPipeError, ConnectionResetError, OSError):
+        except OSError:
+            h.close_connection = True
             return
         self._deny(h, ip)
 
@@ -712,7 +737,10 @@ class Sender:
         if p is None or not os.path.isfile(mo.fsp(p)):
             return self._deny(h, h.client_address[0])
         pre = prepared(f["p"], mo.fsp(p))
-        size = len(pre) if pre is not None else os.path.getsize(mo.fsp(p))
+        stat = os.stat(mo.fsp(p))
+        size = len(pre) if pre is not None else stat.st_size
+        if size != f["s"] or int(stat.st_mtime) != f["m"]:
+            return self._deny(h, h.client_address[0], 409)
         start = 0
         m = re.match(r"bytes=(\d+)-", h.headers.get("Range") or "")
         if m and int(m.group(1)) < size:
@@ -728,20 +756,23 @@ class Sender:
             return
         if pre is not None:
             h.wfile.write(pre[start:])
-            self.served_bytes += len(pre) - start
+            self._record_bytes(len(pre) - start)
             self.served_files += 1
             return
         with open(mo.fsp(p), "rb") as src:
             src.seek(start)
             for chunk in iter(lambda: src.read(CHUNK), b""):
                 h.wfile.write(chunk)
-                self.served_bytes += len(chunk)
+                self._record_bytes(len(chunk))
         self.served_files += 1
 
     def _archive(self, h, head):
         h.send_response(200)
         h.send_header("Content-Type", "application/zip")
         h.send_header("Content-Disposition", 'attachment; filename="MoodleOffline-transfer.zip"')
+        # Размер потокового ZIP заранее неизвестен. Конец ответа обозначает закрытие соединения.
+        h.send_header("Connection", "close")
+        h.close_connection = True
         h.end_headers()
         if head:
             return
@@ -752,7 +783,7 @@ class Sender:
 
             def write(s, b):
                 s.w.write(b)
-                self.served_bytes += len(b)
+                self._record_bytes(len(b))
                 return len(b)
 
             def flush(s):
@@ -767,7 +798,7 @@ _PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name
 a.b{{display:block;background:#2563eb;color:#fff;text-decoration:none;padding:14px;border-radius:12px;text-align:center;margin:1rem 0}}
 code{{background:#eee;padding:2px 6px;border-radius:6px}}</style></head><body>
 <h2>Данные с устройства «{device}»</h2>
-<p>Код: <b>{code}</b>. Страница видна только в вашей локальной сети и только по этому коду; передача остановится сама через 15 минут.</p>
+<p>Код: <b>{code}</b>. Страница видна только в вашей локальной сети и только по этому коду. Раздача остановится после 15 минут без передачи файлов.</p>
 <p><b>Проще всего:</b> откройте приложение Moodle Offline → «Настройки» → «Открыть перенос» → «Принять» → «По Wi-Fi» и вставьте адрес этой страницы. Затем проверьте устройство и подтвердите приём.</p>
 <p>Или скачайте всё одним файлом и откройте его в приложении («Перенос данных» → «Принять» → «ZIP-файл»):</p>
 <a class="b" href="archive.zip">Скачать архив (.zip)</a></body></html>"""
@@ -829,36 +860,53 @@ def pull(base: str, cats, out: Path, data: Path, rep, control, force: bool = Fal
     index = {id(f): i for i, f in enumerate(man["files"])}      # номер файла в посылке — по нему его просят у раздающего
     done = failed = 0
     errors = []
-    for it in plan["items"]:
-        control.checkpoint()
-        dest = local_path(it["r"], it["p"], out, data)
-        url = f"{base}/f/{index[id(it)]}"
-        ok = False
-        for attempt in range(3):
-            try:
-                part = dest.with_name(dest.name + ".part")
-                have = os.path.getsize(mo.fsp(part)) if resume_from_allowed(it) and os.path.exists(mo.fsp(part)) else 0
-                if have >= int(it["s"]):
-                    have = 0
-                r = _open(url, {"Range": f"bytes={have}-"} if have else None, 30)
-                if have and r.status != 206:
-                    have = 0
-                store(dest, it, iter(lambda: r.read(CHUNK), b""), rep, control, have)
-                r.close()
-                ok = True
-                break
-            except mo.Stopped:
-                raise
-            except (TransferError, OSError, urllib.error.URLError) as e:
-                if attempt == 2:
-                    errors.append(f"{it['p']}: {mo.describe_error(e)}")
-                    rep.log(f"  ✗ {it['p']}: {mo.describe_error(e)}", "warn")
-                else:
-                    time.sleep(1 + attempt * 2)
-        done += ok
-        failed += not ok
-        if failed >= 5 and not done:
-            raise TransferError("устройство перестало отвечать — передача остановлена")
+    address = urlparse(base)
+    with contextlib.closing(http.client.HTTPConnection(address.hostname, address.port, timeout=15)) as conn:
+        for it in plan["items"]:
+            control.checkpoint()
+            dest = local_path(it["r"], it["p"], out, data)
+            path = f"{address.path}/f/{index[id(it)]}"
+            error = None
+            for attempt in range(3):
+                try:
+                    part = dest.with_name(dest.name + ".part")
+                    have = os.path.getsize(mo.fsp(part)) if resume_from_allowed(it) and os.path.exists(mo.fsp(part)) else 0
+                    size = int(it["s"])
+                    if have >= size:
+                        have = 0
+                    conn.request("GET", path, headers={"Range": f"bytes={have}-"} if have else {})
+                    with conn.getresponse() as response:
+                        unavailable = {403: "передача остановлена или истёк срок ссылки",
+                                       404: "файл недоступен на отправителе",
+                                       409: "файл изменился на отправителе. Начните раздачу заново."}
+                        if response.status in unavailable:
+                            error = unavailable[response.status]
+                            conn.close()
+                            break
+                        if response.status == 206:
+                            if not have or response.getheader("Content-Range") != f"bytes {have}-{size - 1}/{size}":
+                                mo.funlink(part)
+                                raise TransferError("не удалось подтвердить место обрыва")
+                        elif response.status == 200:
+                            have = 0
+                        else:
+                            raise TransferError(f"устройство ответило HTTP {response.status}")
+                        store(dest, it, iter(lambda: response.read(CHUNK), b""), rep, control, have)
+                    error = None
+                    break
+                except (TransferError, OSError, http.client.HTTPException) as exc:
+                    conn.close()
+                    error = mo.describe_error(exc)
+                    if attempt < 2:
+                        control.sleep(1 + attempt * 2)
+            if error is None:
+                done += 1
+            else:
+                failed += 1
+                errors.append(f"{it['p']}: {error}")
+                rep.log(f"  ✗ {it['p']}: {error}", "warn")
+                if failed >= 5 and not done:
+                    raise TransferError(f"не удалось получить файлы: {error}")
     return _result(man, plan, done, failed, errors)
 
 

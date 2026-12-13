@@ -435,6 +435,8 @@ select.txt{height:36px;border-radius:10px;border:1px solid var(--line);backgroun
 input.txt:focus,select.txt:focus{border-color:var(--accent)}
 /* просмотр */
 .modal{position:fixed;inset:0;background:rgba(10,12,16,.45);backdrop-filter:blur(4px);display:grid;place-items:center;z-index:50}
+.modal:has(> .modal-box){grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.modal > .modal-box{max-width:100%;max-height:100%}
 .modal-box{width:min(1100px,94vw);height:min(860px,90vh);background:var(--surface-solid);border-radius:18px;border:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
 .modal.preview-full .modal-box,.modal:fullscreen .modal-box{width:100%;height:100%;max-width:none;border:0;border-radius:0}
 #modal:is(.preview-full,:fullscreen) :is(#mOpen,#mReveal){display:none}
@@ -986,8 +988,10 @@ body.android .no-android{display:none!important}
 @media (min-width:701px){#coursesView .search{min-width:150px}}   /* строка со всеми кнопками помещается в окно 1280 px; поиск сжимается первым */
 /* ── 1.24.0: настройки по шестерёнке, читаемые шапки и карточки ── */
 @media (min-width:701px){.setbox{width:min(640px,94vw)}}
-.setbox>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:10px 16px;border-bottom:1px solid var(--line)}
-.setbox>header .btn{flex:none}
+.dialog-head{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:12px;flex:none;padding:10px 16px;border-bottom:1px solid var(--line)}
+.dialog-head b{min-width:0;line-height:1.3;overflow-wrap:anywhere}
+.dialog-head .btn{justify-self:end}
+@media (max-width:380px){.dialog-head{gap:8px;padding-inline:12px}.dialog-head .btn{padding-inline:10px}}
 .account-remember{display:flex;flex:1 0 100%;min-width:0;align-items:center;flex-wrap:wrap;gap:8px 12px;padding-top:6px}
 .account-remember label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .account-remember input:focus-visible+span{outline:2px solid var(--accent);outline-offset:3px}
@@ -1960,7 +1964,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
 </dialog>
 <button class="btn hidden" id="phoneLayoutExit" style="position:fixed;right:16px;bottom:16px;z-index:90;min-height:84px;font-size:26px">Мобильный вид</button>
 <div class="modal hidden" id="setModal"><div class="modal-box rules-box setbox">
-  <header><b>Настройки</b><button class="btn" id="setClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Настройки</b><button class="btn" id="setClose">Закрыть</button></div>
   <div class="rules-body setbody" id="setBody">
           <div class="panel hidden" id="phoneLayoutPanel">
             <label class="row"><span class="lbl">Вид как на ПК<small>Широкая раскладка во всех разделах телефона</small></span><span class="sw-t"><input type="checkbox" id="phoneLayout"><span></span></span></label>
@@ -2121,7 +2125,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rd-foot" id="rdFoot">Здесь можно читать страницы, ходить по ссылкам и открывать файлы. Сдать работу, ответить на форуме или пройти тест — кнопкой «На сайте».</div>
 </div></div>
 <div class="modal hidden" id="dirModal"><div class="modal-box dir-box">
-  <header><b>Выбор папки</b><button class="btn" id="dirClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Выбор папки</b><button class="btn" id="dirClose">Закрыть</button></div>
   <div class="dir-top"><div class="dir-roots" id="dirRoots"></div><div class="dir-trail" id="dirTrail"></div></div>
   <div class="dir-list" id="dirList"></div>
   <div class="dir-foot">
@@ -2131,7 +2135,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </div>
 </div></div>
 <div class="modal hidden" id="rulesModal"><div class="modal-box rules-box">
-  <header><b>Правила скачивания</b><button class="btn" id="rClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Правила скачивания</b><button class="btn" id="rClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><h4>Для чего правила</h4>
       <select class="txt" id="rScope"></select>
@@ -2159,7 +2163,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="rMsg"></span><button class="btn" id="rCancel">Отмена</button><button class="btn primary" id="rSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="newsModal"><div class="modal-box rules-box">
-  <header><b>Что нового — настройки</b><button class="btn" id="nsClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Что нового — настройки</b><button class="btn" id="nsClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Следить за новым<small>после загрузки сравниваю курсы с прошлым разом и пишу в ленту</small></span><span class="sw-t"><input type="checkbox" id="nsOn"><span></span></span></label></div>
     <div class="rsec"><h4>О чём сообщать</h4>
@@ -2187,7 +2191,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="nsMsg"></span><button class="btn" id="nsCancel">Отмена</button><button class="btn primary" id="nsSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="searchModal"><div class="modal-box rules-box">
-  <header><b>Поиск — настройки</b><button class="btn" id="ssClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Поиск — настройки</b><button class="btn" id="ssClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Обновлять индекс после каждой загрузки<small>новое и изменённое читается в фоне; загрузку это не задерживает</small></span><span class="sw-t"><input type="checkbox" id="ssAuto"><span></span></span></label></div>
     <div class="rsec"><h4>Что читать внутри файлов</h4><div class="modgrid" id="ssTypes"></div>
@@ -2201,7 +2205,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="ssMsg"></span><button class="btn" id="ssCancel">Отмена</button><button class="btn primary" id="ssSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="calModal"><div class="modal-box rules-box">
-  <header><b>Календарь — настройки</b><button class="btn" id="csClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Календарь — настройки</b><button class="btn" id="csClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Обновлять сроки после каждой загрузки<small>это 3–10 лёгких запросов к Moodle в конце загрузки</small></span><span class="sw-t"><input type="checkbox" id="csAuto"><span></span></span></label></div>
     <div class="rsec"><h4>Что брать из календаря Moodle</h4><div class="modgrid" id="csKinds"></div></div>
@@ -2219,7 +2223,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="csMsg"></span><button class="btn" id="csCancel">Отмена</button><button class="btn primary" id="csSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="watchModal"><div class="modal-box rules-box">
-  <header><b>Таймер и автообновление</b><button class="btn" id="wtClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Таймер и автообновление</b><button class="btn" id="wtClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec" id="wtCheckSec"><h4>Проверка «жив ли Moodle»</h4>
       <label class="row" style="border:0;padding:0;cursor:pointer"><span class="lbl">Проверять доступность сайта<small>лёгкий запрос к странице входа; от этого зависит «светофор» вверху и ожидание сервера</small></span><span class="sw-t"><input type="checkbox" id="wtCOn"><span></span></span></label>
@@ -2261,7 +2265,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="wtMsg"></span><button class="btn" id="wtCancel">Отмена</button><button class="btn primary" id="wtSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="noteModal"><div class="modal-box rules-box nt-box">
-  <header><b id="noteHead">Заметка</b><button class="btn" id="noteClose">Закрыть</button></header>
+  <div class="dialog-head"><b id="noteHead">Заметка</b><button class="btn" id="noteClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="nt-bind" id="noteBind"></div>
     <input class="txt" id="noteTitle" placeholder="Название (если пусто — первая строка текста)" maxlength="120" autocomplete="off">
@@ -2275,7 +2279,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="noteSt"></span><button class="btn no-android" id="noteFolder" title="Показать файл заметки в папке">В папке</button><button class="btn" id="notePin">Закрепить</button><button class="btn" id="noteDel">Удалить</button></div>
 </div></div>
 <div class="modal hidden" id="aiModal"><div class="modal-box rules-box ai-box">
-  <header><b>Нейросеть</b><button class="btn" id="aiClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Нейросеть</b><button class="btn" id="aiClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec ai-stat" id="aiStat"></div>
     <div class="seg" id="aiTabs"><button data-t="ask" class="on">Вопрос по материалам</button><button data-t="doc">Пересказ и вопросы по файлу</button></div>
@@ -2295,7 +2299,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </div>
 </div></div>
 <div class="modal hidden" id="aiSetModal"><div class="modal-box rules-box">
-  <header><b>Нейросеть: настройки</b><button class="btn" id="aiSetClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Нейросеть: настройки</b><button class="btn" id="aiSetClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><h4>Сервис</h4>
       <select class="txt" id="aiProv"></select>
@@ -2328,7 +2332,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   <div class="rules-foot"><span class="hint" id="aiSetMsg"></span><button class="btn" id="aiSetCancel">Отмена</button><button class="btn primary" id="aiSetSave">Сохранить</button></div>
 </div></div>
 <div class="modal hidden" id="mcpModal"><div class="modal-box rules-box">
-  <header><b>Доступ для нейросетей</b><button class="btn" id="mcpClose">Закрыть</button></header>
+  <div class="dialog-head"><b>Доступ для нейросетей</b><button class="btn" id="mcpClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="rsec"><h4>Что это</h4>
       <p class="hint" style="margin:0">Другая программа с нейросетью — Claude Code, Cursor, VS Code и подобные — сможет искать в ваших скачанных материалах и читать их. Только чтение, только на этом устройстве, по токену. Сама программа ничего никуда не отправляет: что уйдёт в нейросеть, решает подключённая программа и её сервис.</p>
@@ -2364,7 +2368,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
   </div>
 </div></div>
 <div class="modal hidden" id="trModal" role="dialog" aria-modal="true" aria-labelledby="trTitle"><div class="modal-box rules-box">
-  <header><b id="trTitle">Перенос между устройствами</b><button class="btn" id="trClose">Закрыть</button></header>
+  <div class="dialog-head"><b id="trTitle">Перенос между устройствами</b><button class="btn" id="trClose">Закрыть</button></div>
   <div class="rules-body">
     <div class="tr-toolbar">
       <div class="seg" id="trTabs" role="group" aria-label="Направление"><button data-t="give" class="on">Отправить</button><button data-t="take">Принять</button></div>
@@ -2372,7 +2376,10 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
     </div>
     <div class="rsec hidden" id="trLastBox"><h4 id="trLastH">Результат</h4><div id="trLast" role="status"></div>
       <progress id="trProgress" max="1" class="hidden" aria-label="Ход переноса"></progress>
-      <button class="btn hidden" id="trShowDir">Показать архив</button>
+      <div class="tr-actions hidden" id="trArchiveActions">
+        <button class="btn primary hidden" id="trShareArchive">Поделиться архивом</button>
+        <button class="btn" id="trShowDir">Показать архив</button>
+      </div>
     </div>
     <div id="trGive">
       <div class="rsec"><h4>Что отправить</h4>
@@ -2399,7 +2406,7 @@ body[data-v-grades-honors="0"] #gradesView .gv-hon{display:none}
         </div>
       </div>
       <div class="rsec hidden" data-tr-method="zip"><h4>Архив для другого устройства</h4>
-        <p class="hint">Сохраните ZIP, передайте его на другое устройство и выберите там «Принять → ZIP-файл».</p>
+        <p class="hint">Сохраните ZIP и на другом устройстве выберите «Принять → ZIP-файл». На Android кнопка «Поделиться архивом» откроет системные способы отправки, включая Bluetooth или быструю отправку, если они доступны.</p>
         <button class="btn primary" id="trExport">Собрать архив</button>
       </div>
     </div>
@@ -6815,7 +6822,7 @@ function trRender(){
     }
     if ($("#trIp") !== document.activeElement) $("#trIp").value = sd.ip;
     $("#trNetwork").classList.toggle("hidden", sd.ips.length < 2);
-    $("#trLeft").textContent = "Ссылка действует ещё " + Math.floor(sd.left / 60) + ":" + String(sd.left % 60).padStart(2, "0");
+    $("#trLeft").textContent = "До закрытия при простое " + Math.floor(sd.left / 60) + ":" + String(sd.left % 60).padStart(2, "0");
     $("#trClients").textContent = sd.clients.length ? "Получено с этого устройства файлов: " + sd.files + " · " + hsize(sd.bytes)
       : "Ожидаю другое устройство.";
   } else {
@@ -6860,7 +6867,9 @@ function trRender(){
       const p = document.createElement("p"); p.className = "hint"; p.textContent = text; $("#trLast").append(p);
     }
   }
-  $("#trShowDir").classList.toggle("hidden", !(last?.kind === "export" && last.ok && !busy));
+  $("#trArchiveActions").classList.toggle("hidden", !(last?.kind === "export" && last.ok && !busy));
+  $("#trShareArchive").classList.toggle("hidden", !TR?.android);
+  $("#trShareArchive").disabled = trPending;
 }
 
 function trApply(state){
@@ -6947,6 +6956,7 @@ $("#trExport").onclick = () => trAction(async () => {
   await trPost("export", {cats: trChecked("#trCats")});
   toast("Собираю архив…");
 });
+$("#trShareArchive").onclick = () => trAction(() => trPost("share", {}));
 $("#trShowDir").onclick = () => api("/api/open", {path: TR.last.path, reveal: true}).then(r => {
   if (!r.ok) toast("Не удалось показать архив", "bad");
 });
