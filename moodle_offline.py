@@ -26,6 +26,7 @@ import posixpath
 import random
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -475,7 +476,37 @@ def short(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+_LOG_SECRET = re.compile(
+    r'''(?i)(\b(?:sesskey|(?:access_|refresh_|id_|oauth_|profile_|api_|x-)?token|wstoken|moodlesession|logintoken|sessionid|'''
+    r'''password|passwd|secret|cookie|key|state|nonce|code(?:_challenge|_verifier)?|client_secret|csrf(?:token)?|t)'''
+    r'''["']?\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^&;,\s'"<>#]+)'''
+)
+_LOG_AUTH = re.compile(r"(?im)(\b(?:set-cookie|cookie|authorization)\s*:\s*)[^\r\n]+")
+_LOG_KEY = re.compile(r"(?:\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bBearer\s+\S+)")
+
+
+def scrub_log(text) -> str:
+    """Скрывает параметры входа и токены, сохраняя адрес сервера и причину сбоя."""
+    text = _LOG_AUTH.sub(r"\1…", str(text))
+    text = _LOG_SECRET.sub(r"\1…", text)
+    return _LOG_KEY.sub("…", text)
+
+
+def ssl_eof(e: BaseException) -> bool:
+    return isinstance(e, ssl.SSLEOFError) or any(
+        marker in str(e) for marker in ("UNEXPECTED_EOF_WHILE_READING", "SSLEOFError")
+    )
+
+
 def describe_error(e: BaseException) -> str:
+    if isinstance(e, (requests.exceptions.SSLError, ssl.SSLError)):
+        if ssl_eof(e):
+            return "защищённое соединение прервалось (TLS EOF)"
+        if isinstance(e, ssl.SSLCertVerificationError) or any(
+            marker in str(e).lower() for marker in ("certificate_verify_failed", "certificate verify failed")
+        ):
+            return "не удалось проверить сертификат сайта"
+        return "ошибка защищённого соединения (TLS)"
     if isinstance(e, requests.HTTPError) and e.response is not None:
         return f"HTTP {e.response.status_code}"
     if isinstance(e, requests.Timeout):
@@ -484,7 +515,7 @@ def describe_error(e: BaseException) -> str:
         return "обрыв передачи данных"
     if isinstance(e, requests.ConnectionError):
         return "нет соединения с сервером"
-    return str(e) or e.__class__.__name__
+    return scrub_log(e) or e.__class__.__name__
 
 
 def add_query(url: str, **params) -> str:
@@ -805,6 +836,7 @@ class Reporter:
             self._logf = None
 
     def log(self, msg: str, level: str = "info"):
+        msg = scrub_log(msg)
         with self._lock:
             if self._logf:
                 try:
@@ -1220,7 +1252,8 @@ class MoodleClient:
                 location = r.headers.get("Location", "").lower()
                 body = (next(r.iter_content(chunk_size=8192), b"").lower()
                         if status < 300 or status in (401, 403, 451) else b"")
-        except Exception:
+        except Exception as e:
+            self.probe_detail = describe_error(e)
             return "down", None
         dt = time.monotonic() - t0
         guard = ("ddos-guard" in server or b"ddos-guard" in body)
@@ -1283,8 +1316,13 @@ class MoodleClient:
                 self._last_req = time.monotonic()
                 self.requests_made += 1
             except requests.exceptions.SSLError as e:
-                raise MoodleError(f"ошибка сертификата сайта ({e}). Если браузер открывает сайт нормально, "
-                                  f"установите пакет truststore: pip install truststore") from e
+                self._last_req = time.monotonic()
+                reason = describe_error(e)
+                if ssl_eof(e) and method.upper() in ("GET", "HEAD") and attempt == 0 and self.net_retries:
+                    attempt += 1
+                    self._backoff(attempt, reason)
+                    continue
+                raise MoodleError(f"{urlparse(url).hostname or self.host}: {reason}") from e
             except NET_ERRORS as e:
                 self._last_req = time.monotonic()
                 attempt += 1
